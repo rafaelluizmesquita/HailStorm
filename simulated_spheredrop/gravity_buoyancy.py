@@ -13,5 +13,5 @@ def gravity_and_buoyancy_force(h_km,rho_atmos,sphere):
     """
 
     # First term is buoyancy, which pushes sphere UP and out of atmosphere, and second is gravity, which pulls sphere DOWN
+    # RM1: Need to generalize to include also the centrifugal acceleration in the radial direction.
     return g0 * (RE/(RE+h_km))**2 * (rho_atmos*sphere['V']-sphere['M'])
-

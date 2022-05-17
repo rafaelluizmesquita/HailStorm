@@ -42,7 +42,7 @@ sphere['A'] = np.pi*sphere['radius']**2 # m^2
 sphere['d'] = sphere['radius']*2
 
 get_debug_vars = True
-    
+
 
 # USE_MSIS_IRI = True
 
@@ -74,9 +74,9 @@ sunlightparams = None # Parameters for sunlight (for modeling how sunlight affec
     # rho_atmos = msisout['Total'].values.flatten()[0] / 1000 * 1e6  # Total mass density in kg/m^3
     # T_atmos = msisout['Tn'].values.flatten()[0]
 
-    # iritmp = iri2016.IRI(datetime0,z_km,glat,glon) 
+    # iritmp = iri2016.IRI(datetime0,z_km,glat,glon)
     # iritmp['ni'] = iritmp[iri_iondensities].to_array().sum('variable')  # Sum over all ion types to get ion density
-    
+
 ##################################################
 # Equations of motion
 
@@ -128,7 +128,7 @@ def fpdot(T,r,t,p,
 tvel = lambda r,t,p,rdot,tdot,pdot: r*tdot
 pvel = lambda r,t,p,rdot,tdot,pdot: r*np.sin(t)*pdot
 
-# Get n timesteps, list of datetimes 
+# Get n timesteps, list of datetimes
 nsteps = int((t_end-t_start)//h)+2
 DeltaTs = np.arange(t_start,t_end+h,h)
 htd = timedelta(seconds=h)      # "h timedelta"
@@ -180,7 +180,7 @@ def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
     # Height and geocentric lat/lon
     h_km = (r-RE_m)/1000
     gclat,gclon = 90-np.rad2deg(t),np.rad2deg(p)
-    
+
     # Get atmospheric mass density and temperature
     rho_atmos,T_atmos = atmos_model_rho_and_T(T,h_km,gclat,gclon)
 
@@ -234,7 +234,7 @@ while i < (nsteps-1):
     dtsec = DeltaTs[i]
     r,t,p = rarr[i],tarr[i],parr[i]
     rdot,tdot,pdot = rdotarr[i],tdotarr[i],pdotarr[i]
-    
+
     ####################
     # k1 vector
     rtpargs1 = (T,r,t,p,rdot,tdot,pdot)
@@ -331,7 +331,7 @@ while i < (nsteps-1):
     # rdotarr[i+1] = rdot+h*sum([c*kvec[3] for c,kvec in zip(kveccoeffs,kvecs)])
     # tdotarr[i+1] = tdot+h*sum([c*kvec[4] for c,kvec in zip(kveccoeffs,kvecs)])
     # pdotarr[i+1] = pdot+h*sum([c*kvec[5] for c,kvec in zip(kveccoeffs,kvecs)])
-    
+
     if rarr[i+1] <= RE_m:
         print("Crashed into earth after {dtsec[i+1]} seconds!")
         break
@@ -384,7 +384,7 @@ print(f"Average speed    : {avgspeed:10.2f} km/s")
 vel_gc_enu = np.vstack([rarr*np.sin(tarr)*pdotarr,rarr*tdotarr,rdotarr]).T
 drag_gc_enu = np.vstack([dragparr,-dragtarr,dragrarr]).T
 
-#breakpoint()
+breakpoint()
 
 
 # Plot stuff!
