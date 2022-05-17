@@ -384,7 +384,7 @@ print(f"Average speed    : {avgspeed:10.2f} km/s")
 vel_gc_enu = np.vstack([rarr*np.sin(tarr)*pdotarr,rarr*tdotarr,rdotarr]).T
 drag_gc_enu = np.vstack([dragparr,-dragtarr,dragrarr]).T
 
-breakpoint()
+#breakpoint()
 
 
 # Plot stuff!
@@ -393,9 +393,9 @@ breakpoint()
 
 ########################################
 # Klassikere
-from datetime import datetime, timedelta
-from hatch_python_utils.time_tools import mjd2000_to_datetime as mjd2dt
-from hatch_python_utils.time_tools import datetime_to_mjd2000 as dt2mjd
+#from datetime import datetime, timedelta
+#from hatch_python_utils.time_tools import mjd2000_to_datetime as mjd2dt
+#from hatch_python_utils.time_tools import datetime_to_mjd2000 as dt2mjd
 
 import importlib
 import numpy as np
@@ -403,8 +403,12 @@ import pandas as pd
 
 ########################################
 #Dirs
-datadir = '/SPENCEdata/Research/database/'
-plotdir = '/SPENCEdata/Research/sandbox_and_journals/plots/'
+
+datadir = './data/'
+plotdir = './figures/'
+
+#datadir = '/SPENCEdata/Research/database/'
+#plotdir = '/SPENCEdata/Research/sandbox_and_journals/plots/'
 
 ########################################
 # MPL stuff
@@ -429,5 +433,6 @@ mpl.rcParams.update({'figure.figsize': [10.0, 8.0]})
 # mpl.rcParams.update({'savefig.directory': plotdir})
 
 import matplotlib.pyplot as plt
-plt.ion()
 
+plt.plot(vel_gc_enu[:,1],h_km)
+plt.savefig(plotdir+'velplot.png')
