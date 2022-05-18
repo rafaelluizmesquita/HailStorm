@@ -1,6 +1,14 @@
 from constants import MMMass
 import numpy as np
 
+def get_neutral_wind(T,r,gclat,gclon,HWMparams=None):
+
+    # Constant (zero) neutral wind for now
+    v_neutr = np.array([0,0,0]).reshape((1,3))
+
+    return v_neutr
+
+
 try:
     import msis2
 
