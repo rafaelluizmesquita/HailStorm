@@ -5,6 +5,7 @@ from gravity_buoyancy import gravity_and_buoyancy_force
 from drag import calculate_dragaccel_vector
 from atmosphere import atmos_model_rho_and_T
 from sphere import calculate_sphere_temperature
+from eqs_of_motion import frdotdot, ftdotdot, fpdotdot, frdot, ftdot, fpdot
 
 from constants import RE,Omega
 RE_m = RE*1000
@@ -22,8 +23,8 @@ Omega = Omega
 datetime0 = datetime(2000,1,1,12,0,0)
 
 # Length of simulation
-t_start = 0
-t_end = 60
+tstart = 0
+tend = 1000
 
 # time step
 h = 0.5                         # NOTE: time step in s!
@@ -31,106 +32,29 @@ h = 0.5                         # NOTE: time step in s!
 # Initial position and velocity
 r0,t0,p0 = (RE+100)*1000,np.pi/2,0,  # 100 km above earth, at Equator, 0° lon
 vr0,vt0,vp0 = 0,-1000,0         # m/s
-# vr0,vt0,vp0 = 0.,0.,0.         # m/s
+vr0,vt0,vp0 = 0.,0.,0.         # m/s
 
 
 # Sphere properties
 sphere = dict(M = 1, # kg
               radius = .1)#m
+
+# Datum sphere, Wu et al (2020) [http://dx.doi.org/10.3390/atmos11121312]
+sphere = dict(M = 0.28, # kg
+              radius = .6)#m
+
 sphere['V'] = 4/3*np.pi*sphere['radius']**3 # m^3
 sphere['A'] = np.pi*sphere['radius']**2 # m^2
 sphere['d'] = sphere['radius']*2
 
 get_debug_vars = True
     
-
-# USE_MSIS_IRI = True
-
 HWMparams = None # Parameters for HWM model (if we ever implement it)
 sunlightparams = None # Parameters for sunlight (for modeling how sunlight affects the sphere's temperature)
-
-# if USE_MSIS_IRI:
-    # try:
-    #     import msis2
-    #     # import iri2016
-    # except:
-    #     # print("Couldn't import msis2, iri2016 modules! Using dumb atmospheric models ...")
-    #     print("Couldn't import msis2 module! Using dumb atmospheric model ...")
-
-    # Use code like the following if you decide to use MSIS/IRI
-
-    # Example msis2 usage
-    # import numpy as np
-    # import msis2
-    # from datetime import datetime
-    # datetime0 = datetime(2000,1,1,12,0,0)
-    # glat,glon,z_km = 60.,80.,100.
-
-    # altkmrange = (80,1001,5)
-    # z_km = np.arange(*altkmrange)
-
-    # msisout = msis2.run(datetime0,z_km,glat,glon) #geodetic latitude, longitude [deg]
-    # # msisout['Total']  # 'Total' is 'Total mass density (g/cm3)' from msis_gtd8d.F90)
-    # rho_atmos = msisout['Total'].values.flatten()[0] / 1000 * 1e6  # Total mass density in kg/m^3
-    # T_atmos = msisout['Tn'].values.flatten()[0]
-
-    # iritmp = iri2016.IRI(datetime0,z_km,glat,glon) 
-    # iritmp['ni'] = iritmp[iri_iondensities].to_array().sum('variable')  # Sum over all ion types to get ion density
     
-##################################################
-# Equations of motion
-
-# In terms of Wikipedia article variables (https://en.wikipedia.org/wiki/Runge%E2%80%93Kutta_methods)
-# yvector has to be [r,t,p,rdot,tdot,pdot]
-# then dy/dT = f, with
-# dy/dt vector is [rdot, tdot, pdot, rdotdot, tdotdot, pdotdot]
-# f is [frdot,ftdot,fpdot,frdotdot,ftdotdot,fpdotdot]
-
-def frdotdot(T,r,t,p,
-             rdot,tdot,pdot,
-             a_drag_r,a_gravandbuoyancy_r):
-
-    rdotdot = a_drag_r + a_gravandbuoyancy_r + r * (tdot**2 + np.sin(t)**2 * (pdot+Omega)**2)
-
-    return rdotdot
-
-def ftdotdot(T,r,t,p,
-             rdot,tdot,pdot,
-             a_drag_t):
-
-    tdotdot = a_drag_t/r -2*rdot*tdot/r + np.sin(t)*np.cos(t) * (pdot + Omega)**2
-
-    return tdotdot
-
-
-def fpdotdot(T,r,t,p,
-             rdot,tdot,pdot,
-             a_drag_p):
-
-    pdotdot = a_drag_p/r/np.sin(t) -2 * (pdot+Omega) * (rdot/r + tdot/np.tan(t))
-
-    return pdotdot
-
-
-def frdot(T,r,t,p,
-          rdot,tdot,pdot):
-    return rdot
-
-def ftdot(T,r,t,p,
-          rdot,tdot,pdot):
-    return tdot
-
-def fpdot(T,r,t,p,
-          rdot,tdot,pdot):
-    return pdot
-
-# Velocities in theta and phi direction
-tvel = lambda r,t,p,rdot,tdot,pdot: r*tdot
-pvel = lambda r,t,p,rdot,tdot,pdot: r*np.sin(t)*pdot
-
 # Get n timesteps, list of datetimes 
-nsteps = int((t_end-t_start)//h)+2
-DeltaTs = np.arange(t_start,t_end+h,h)
+nsteps = int((tend-tstart)//h)+2
+DeltaTs = np.arange(tstart,tend+h,h)
 htd = timedelta(seconds=h)      # "h timedelta"
 htd2 = timedelta(seconds=h/2)      # "h timedelta half"
 
@@ -228,7 +152,7 @@ i = 0
 while i < (nsteps-1):
 
     if (i % 10) == 0:
-        print(f"i = {i}")
+        print(f"i = {i}, t = {i*h}")
 
     T = datetimes[i]
     dtsec = DeltaTs[i]
@@ -352,16 +276,16 @@ if get_debug_vars:
     a_gravandbuoyancy_rl,a_drag_vecl = outputl[0:2]
     a_drag_rl,a_drag_tl,a_drag_pl = a_drag_vecl
 
-    if get_debug_vars:
-        rhoarr[i],T_atmosarr[i],T_spherearr[i] = output1[2:5]
-        gravandbuoyarr[i] = a_gravandbuoyancy_r1
-        dragrarr[i],dragtarr[i],dragparr[i] = a_drag_r1,a_drag_t1,a_drag_p1
+    rhoarr[i],T_atmosarr[i],T_spherearr[i] = outputl[2:5]
+    gravandbuoyarr[i] = a_gravandbuoyancy_rl
+    dragrarr[i],dragtarr[i],dragparr[i] = a_drag_rl,a_drag_tl,a_drag_pl
 
 
 # Calculate latitude longitude
 h_km = (rarr-RE*1000)/1000
 gclat,gclon = 90-np.rad2deg(tarr),np.rad2deg(parr)
 
+# Velocities in theta and phi direction
 tvel = rarr*tdotarr
 pvel = rarr*np.sin(tarr)*pdotarr
 
@@ -434,5 +358,21 @@ mpl.rcParams.update({'figure.figsize': [10.0, 8.0]})
 
 import matplotlib.pyplot as plt
 
-plt.plot(vel_gc_enu[:,1],h_km)
-plt.savefig(plotdir+'velplot.png')
+plt.ion()
+
+fig,ax = plt.subplots(1,1)
+
+# velocity plot
+enulabels = ['East','North','Up']
+for i in range(3):
+    ax.plot(vel_gc_enu[:,i],h_km,label=enulabels[i])
+ax.legend()
+
+fig,ax = plt.subplots(1,1)
+
+ax.plot(DeltaTs,h_km)
+ax.set_ylabel("Altitude [km]")
+ax.set_xlabel("Time elapsed [s]")
+ax.set_title(f"Mass: {sphere['M']:.2f} kg, Radius: {sphere['radius']:.2f}")
+# plt.plot(vel_gc_enu[:,1],h_km)
+# plt.savefig(plotdir+'velplot.png')
