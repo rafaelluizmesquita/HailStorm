@@ -4,7 +4,7 @@ import numpy as np
 #Change: HWM needs the altitude to fetch the wind.
 try:
     import pyglow
-    def get_neutral_wind(T,r,gdlat,gdlon,gdalt,scalingU = 2.05,scalingV = 1.25, scaleW = 0.005, k = 0.1, HWMparams=None):
+    def get_neutral_wind(T,r,gdlat,gdlon,gdalt,scalingU = 2.05,scalingV = 1.25, scalingW = 0.005, k = 0.1, HWMparams=None):
         """
         This function generates a 1x3 wind vector, fetched from HWM/Pyglow:
         - Inputs:
@@ -37,13 +37,13 @@ try:
         Wwind = ((Uwind**2.+Vwind**2.)**.5)*np.sin(gdalt*k)*scalingW
 
         v_neutr = np.array([Uwind,Vwind,Wwind]).reshape((1,3))
-    return v_neutr
+        return v_neutr
 except:
     def get_neutral_wind(T,r,gdlat,gdlon,gdalt,scalingU = 2.05,scalingV = 1.25,HWMparams=None):
         # Constant (zero) neutral wind for now
         v_neutr = np.array([0,0,0]).reshape((1,3))
 
-    return v_neutr
+        return v_neutr
 
 
 try:

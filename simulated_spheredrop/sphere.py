@@ -272,6 +272,10 @@ class Spheresim(object):
             result['accel_gravandbuoyE'] = 0
             result['accel_gravandbuoyN'] = gravbuoy_N[ifin]
             result['accel_gravandbuoyU'] = -gravbuoy_D[ifin]
+            # result['Uwind'] = Uwind[ifin]
+            # result['Vwind'] = Vwind[ifin]
+            # result['Wwind'] = Wwind[ifin]
+
 
         # Calculated distance and average speed
         x = rarr[ifin]*np.sin(tarr[ifin])*np.cos(parr[ifin])
@@ -340,9 +344,10 @@ def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
 
     # Get neutral wind
 
-    gdlat,gdalt,Xvec,Zvec = geoc2geod(gclat, r, 1,1) #All we need is the coordinate transformation,
-    #                                                 #so I'm setting it as B_t and B_r to (1,1)
+    gdlat,gdalt1,Xvec,Zvec = geoc2geod(gclat, r, 1,1) #All we need is the coordinate transformation,
+    #                                                #so I'm setting it as B_t and B_r to (1,1)
     gdlon = gclon
+    gdalt = h_km
     v_neutr = get_neutral_wind(T,r,gdlat,gdlon,gdalt,HWMparams=HWMparams)
 
     T_sphere = calculate_sphere_temperature(T,r,t,p,rdot,tdot,pdot,v_neutr,rho_atmos,T_atmos,

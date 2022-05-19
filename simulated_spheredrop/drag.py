@@ -48,9 +48,9 @@ def Reynolds(rho_atmos,speedrel,d,T_atmos):
 
     OUTPUT
     =======
-    ReyN        : Reynolds number 
+    ReyN        : Reynolds number
     """
-    
+
 
     mu = 1.458e-6 * T_atmos**(1.5)/(T_atmos+110.4) #dynamic viscosity
     ReyN = rho_atmos * speedrel * d / mu
@@ -70,7 +70,7 @@ def Mach(speedrel,T_atmos):
 
     OUTPUT
     =======
-    Ma          : Mach number 
+    Ma          : Mach number
     """
 
     Ma = speedrel/np.sqrt(gammaratio_dryair(T_atmos)*Rgas*T_atmos/MMMass)
@@ -90,15 +90,15 @@ def DragCoeff(ReyN,M,T = 288.16, TW = 288.16):
         - CD: Drag coefficient.
     Note:
         - To assume isothermal conditions, suppress T & TW.
-    
+
     '''
     A0,A1,A2,A3,A4,A5 = 1.371,2.460e-4,-6.436e-7,5.2e-10,-1.796e-13,2.182e-17
 
     gamma = A0+A1*T+A2*T**2.+A3*T**3.+A4*T**4.+A5*T**5.
-    
+
     S = M*(gamma/2)**.5
     CD = np.array(np.shape(ReyN))
-    
+
     if M <= 1.:
         CD = 24.*(ReyN +S*(4.33+((3.65-1.53*TW/T)/(1+0.353*TW/T))*np.exp(-.0247*ReyN/S)))**-1 +\
         np.exp(-0.5*M/(ReyN**.5))*(((4.5+0.38*(0.3*ReyN+0.48*ReyN**.5))/(1+0.03*ReyN+0.48*ReyN**.5))+\
@@ -113,7 +113,7 @@ def DragCoeff(ReyN,M,T = 288.16, TW = 288.16):
     else:
         CD = (0.9+0.34/(M**2) +1.86*((M/ReyN)**.5)*(2+(2./S**2. + 1.058*((TW/T)**.5)/S -\
             1./(S**4))))/(1+1.86*(M/ReyN)**.5)
-        
+
     return CD
 
 
@@ -128,9 +128,9 @@ def dragforce_vector(rho_atmos,A,Cd,vvec_rel):
                   Shape should be [N,3], with N meas!
     A           : Sphere cross-sectional area          [m^2   ]
     Cd          : Drag coefficient
-                                                       
-    OUTPUT                                             
-    =======                                            
+
+    OUTPUT
+    =======
     drag        : Drag force vector                    [N     ]
     """
 
