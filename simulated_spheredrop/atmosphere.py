@@ -1,10 +1,47 @@
 from constants import MMMass
 import numpy as np
 
-def get_neutral_wind(T,r,gclat,gclon,HWMparams=None):
+#Change: HWM needs the altitude to fetch the wind.
+try:
+    import pyglow
+    def get_neutral_wind(T,r,gdlat,gdlon,gdalt,scalingU = 2.05,scalingV = 1.25, scaleW = 0.005, k = 0.1, HWMparams=None):
+        """
+        This function generates a 1x3 wind vector, fetched from HWM/Pyglow:
+        - Inputs:
+            - T: datetime (should always be 2017-03-02 05:47:00 for the right launch conditions from MSIS/HWM)
+            - r: geocentric altitude + earth Radius (???)
+            - gdlat: geodetic latitude
+            - gdlon: gd longitude for consistency
+            - gdalt: geodetic altitude
+            (optional):
+            - scalingU: Scaling factor for the zonal winds (set to 2.05 by default)
+            - scalingV: Scaling factor for the meridional winds (set to 1.25 by default)
+            - scalingW: Scaling factor for the vertical winds (set to 0.005 by default)
+            - k: wavenumber for altitude oscillation of the vertical wind profile (set to 0.1 by default)
+            - HWMparams: None (???)
 
-    # Constant (zero) neutral wind for now
-    v_neutr = np.array([0,0,0]).reshape((1,3))
+        - Ouputs:
+            - v_neutr: neutral wind array with scaled [u,v,w]
+                 - u: zonal winds
+                 - v: merid winds
+                 - w: vertical winds:
+                    here calculated as: scaleW*((u**2+v**2)**.5)*sin(k*gdalt), where k = 0.1 km^{-1}
+        - ToDo:
+            - Need to
+        """
+
+        pt = pyglow.Point(T,gdlat,gdlon,gdalt)#dt, lat, lon, alt)
+        pt.run_hwm()
+        Uwind = pt.u*scalingU
+        Vwind = pt.v*scalingV
+        Wwind = ((Uwind**2.+Vwind**2.)**.5)*np.sin(gdalt*k)*scalingW
+
+        v_neutr = np.array([Uwind,Vwind,Wwind]).reshape((1,3))
+    return v_neutr
+except:
+    def get_neutral_wind(T,r,gdlat,gdlon,gdalt,scalingU = 2.05,scalingV = 1.25,HWMparams=None):
+        # Constant (zero) neutral wind for now
+        v_neutr = np.array([0,0,0]).reshape((1,3))
 
     return v_neutr
 
