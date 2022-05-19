@@ -93,6 +93,7 @@ class Spheresim(object):
         if parm['get_debug_vars']:
             altarr = np.zeros(N)
             rhoarr = np.zeros(N)
+            ######################## ADD WINDS HERE!
             T_atmosarr = np.zeros(N)
             T_spherearr = np.zeros(N)
             gravandbuoyarr = np.zeros(N)
