@@ -8,7 +8,7 @@ from sphere import Spheresim
 ##################################################
 # Model initial conditions
 
-datetime0 = datetime(2000,1,1,12,0,0)  # Needed for external model calculations (e.g., MSIS, HWM)
+datetime0 = datetime(2017,3,2,5,47,0)  # Needed for external model calculations (e.g., MSIS, HWM)
 
 alt_km0,gdlat0,glon0 = 110,0,0
 vel_enu0 = [0,100,0]            # m/s
@@ -21,7 +21,7 @@ sphere = dict(M = 0.28, # kg
               radius = .6)#m
 
 get_debug_vars = True
-    
+
 HWMparams = None # Parameters for HWM model (if we ever implement it)
 sunlightparams = None # Parameters for sunlight (for modeling how sunlight affects the sphere's temperature)
 
