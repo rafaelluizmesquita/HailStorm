@@ -39,3 +39,85 @@ def load_attitude_data(tlaunch=datetime(2016, 12, 25, 17, 10, 0)):
             attSol = attSol.loc[~attSol.index.duplicated(keep='first')]
 
     return attSol
+def rocketSim(maxalt = 200, plots = False):
+    """
+    Rocket trajectory simulation for the Poker Flat Research Range.
+
+    - Input:
+        - maxalt (optional - 200 km is the default): Maximum altitude to be reached by the rocket
+        - plots (optional - True as default): Set False for no trajectory plots
+    - Ouput:
+        - track: list composed of [lat,lon,alt]
+    """
+
+    kmax = maxalt/200.
+    lataltc = np.array([-1.37515111e+02,  1.82434570e+04, -6.04867546e+05])*kmax
+    latlonc = np.array([ 2.65716457e-02, -3.53467587e+00, -2.99812684e+01])
+
+    pokerlat,landinglat = 65.12658, 67.53845
+
+    x = np.arange(np.min(pokerlat),np.max(landinglat)+1e-5,1e-4)
+    if plots:
+        plt.plot(x,np.polyval(lataltc,x))
+        plt.show()
+        plt.plot(x,np.polyval(latlonc,x))
+        plt.show()
+        plt.plot(np.polyval(lataltc,x),np.polyval(latlonc,x))
+        plt.show()
+    lat,lon,alt = x,np.polyval(latlonc,x), np.polyval(lataltc,x)
+
+    return np.array([lat,lon,alt])
+def findDir(z0,maxalt,upleg = True, plots = False):
+    """
+    User rocketSim() (see above) to find the trajectory and estimate the ram direction of the spheres.
+    - Input:
+        - z0: Altitude of the release (km)
+        - maxalt: Intended apogee for the rocket (km)
+        - upleg (optional, True by default): If set to False, the spheres are released at z0 in the downleg.
+        - plots (optional, False by default): If set to True, it will produce one 3D plot of the rocket and
+                                              ram direction of spheres
+    - Output:
+        - lataltc: The angle formed by the ram direction in the lat/alt plane (radians).
+        - latlonc: The angle formed by the ram direction in the lat/lon plane (radians).
+        - rlat: Array with rocket latitude (degrees).
+        - rlon: Array with rocket longitude (degrees).
+        - ralt: Array with rocket altitude (km).
+        - fitlat: Array with latitude of tangent line at the point of release (degrees).
+        - fitlon: Array with longitude of tangent line at the point of release (degrees).
+        - fitalt: Array with altitude of tangent line at the point of release (km).
+    """
+
+    test = maxalt - z0
+    if test < 0:
+        raise Exception('Apogee (maxalt) must be larger than altitude of release (z0)',\
+                        'Try the following syntax: findDir(z0,maxalt)')
+    else:
+        rlat,rlon,ralt = rocketSim(maxalt, plots = False)
+
+        if upleg:
+            ind0 = np.where(ralt>z0)[0][0]
+        else:
+            ind0 = np.where(ralt>z0)[0][-1]
+
+        lataltc = np.polyfit(rlat[ind0-1:ind0+2], ralt[ind0-1:ind0+2], 1)
+        lataltp = np.polyval(lataltc,rlat)
+        latlonc = np.polyfit(rlat[ind0-1:ind0+2], rlon[ind0-1:ind0+2], 1)
+        latlonp = np.polyval(latlonc,rlat)
+
+        fitlat = np.linspace(rlat[ind0],np.max(rlat),100)
+        fitlon = np.polyval(latlonc,fitlat)
+        fitalt = np.polyval(lataltc,fitlat)
+
+
+        if plots:
+            fig = plt.figure()
+            ax = Axes3D(fig)
+            ax.plot(rlon,rlat,ralt, color = 'blue')
+            ax.plot(fitlon,fitlat,fitalt, color = 'red')
+            widthlat = np.max(fitlat)-np.min(fitlat)
+            ax.set_xlim(np.min(fitlon)-(widthlat*.5),np.min(fitlon)+(widthlat*.5))
+            ax.set_xlabel(r'Latitude ($^\circ$)')
+            ax.set_ylabel(r'Longitude ($^\circ$)')
+            ax.set_zlabel('Altitude (km)')
+            plt.show()
+        return [lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt]
