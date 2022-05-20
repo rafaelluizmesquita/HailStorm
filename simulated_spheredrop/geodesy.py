@@ -122,3 +122,29 @@ def geoc2geod(theta, r, B_th, B_r):
     gdlat = gdlat / d2r
 
     return gdlat, height, X, Z
+
+
+def geodetic2geocentricXYZ(geodeticlat, geodeticlon, height, returnR = False, degrees = True):
+    """ convert geoodetic lat, lon, height to geocentric X, Y, Z. Input in degrees if degrees is True 
+        height must be given in km
+        The output will be given in km
+
+        If returnR = True, the function will return ||(x, y, z)|| instead of (x, y, z) 
+    """
+
+    if degrees:
+        conv = d2r
+    else:
+        conv = 1.
+
+    # compute "radius of curvature in the prime vertical"
+    RN = WGS84_a/np.sqrt(1 - WGS84_e2 * np.sin(geodeticlat*conv)**2)
+
+    x = (RN + height)*np.cos(geodeticlat*conv) * np.cos(geodeticlon*conv)
+    y = (RN + height)*np.cos(geodeticlat*conv) * np.sin(geodeticlon*conv)
+    z = ((1 - WGS84_e2)*RN + height)*np.sin(geodeticlat*conv)
+
+    if returnR:
+        return np.linalg.norm([x, y, z])
+    else:
+        return x, y, z

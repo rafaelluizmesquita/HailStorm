@@ -77,12 +77,25 @@ import matplotlib.pyplot as plt
 
 plt.ion()
 
-fig,ax = plt.subplots(1,1)
-
 # velocity plot
 enulabels = ['East','North','Up']
+fig,ax = plt.subplots(1,1)
 for i in range(3):
     ax.plot(vel_gd_enu[:,i],res.h_km,label=enulabels[i])
+ax.set_xlabel("Sphere velocity [m/s]")
+ax.set_ylabel("Altitude [km]")
+ax.legend()
+
+# neutral wind plot
+labeldict = dict(Uwind='Zonal',
+                 Vwind='Meridional',
+                 Wwind='Vertical')
+vneutrcolumns = labeldict.keys()
+fig,ax = plt.subplots(1,1)
+for col in vneutrcolumns:
+    ax.plot(res[col],res.h_km,label=labeldict[col])
+ax.set_xlabel("Neutral velocity [m/s]")
+ax.set_ylabel("Altitude [km]")
 ax.legend()
 
 fig,ax = plt.subplots(1,1)

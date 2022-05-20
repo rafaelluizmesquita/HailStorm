@@ -125,7 +125,7 @@ def dragforce_vector(rho_atmos,A,Cd,vvec_rel):
     ======
     rho_atmos   : Atmospheric mass density             [kg/m^3]
     velrel      : Sphere velocity rel. to atmos. winds [m/s   ]
-                  Shape should be [N,3], with N meas!
+                  Shape should be [N,3], with N the number of measurements!
     A           : Sphere cross-sectional area          [m^2   ]
     Cd          : Drag coefficient
 
@@ -138,6 +138,28 @@ def dragforce_vector(rho_atmos,A,Cd,vvec_rel):
 
 
 def calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,rho_atmos,T_atmos,T_sphere,v_neutr,sphere):
+    """
+    INPUTS
+    ============================
+
+    T          : datetime object
+    r          : radius                   [m]
+    t          : colatitude               [rad]
+    p          : longitude                [rad]
+    rdot       : derivative of r wrt time [m/s]
+    tdot       : derivative of t wrt time [rad/s]
+    pdot       : derivative of p wrt time [rad/s]
+    rho_atmos  : Mass density             [kg/m^3]
+    T_atmos    : Atmospheric temperature  [K]
+    T_sphere   : Sphere temperature       [K]
+    v_neutr    : Neutral wind vector (in (radius,theta,phi) coordinates, NOT geocentric or geodetic!!!)
+    sphere     : dictionary-like containing sphere properties (mass, radius) in SI units
+
+    OUTPUT
+    ======
+    a_drag_vec : drag acceleration vector [m/s**2] in spherical coordinates (r,theta,phi)
+
+    """
 
     # velocity vector
     vvec = calc_velocity_vec(T,r,t,p,rdot,tdot,pdot)
@@ -156,6 +178,6 @@ def calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,rho_atmos,T_atmos,T_sphere
                    T=T_atmos,
                    TW=T_sphere)
 
-    a_drag_vec = dragforce_vector(rho_atmos,sphere['A'],Cd,vvec_rel)/sphere['M']
+    a_drag_vec = dragforce_vector(rho_atmos,sphere['A'],Cd,vvec_rel)/sphere['mass']
 
     return a_drag_vec.ravel()
