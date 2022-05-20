@@ -20,6 +20,12 @@ spheresdict = dict(mass=[0.3,0.3,0.3,0.4,0.4,0.5],
                    T_release=[500,510,520,530,540,550],
                    eject_speed=[100]*6,
                    payload_angle=[0,0,90,90,180,180])
+spheresdict = dict(mass=[0.3]*12,
+                   radius=[0.6,0.6,0.5,0.5]*3,
+                   T_release=[340]*4+[540]*4+[740]*4,
+                   eject_speed=[100]*12,
+                   payload_angle=[0,90,180,270]*3)
+
 # spheresdict = dict(mass=[0.3,0.3,0.3],
 #                    radius=[0.6,0.6,0.5],
 #                    T_release=[500,510,520],
@@ -42,7 +48,7 @@ sphclust = Spherecluster(ts_flight,ts_alt_km,
                          datetime0,
                          ts_DCM=DCM,
                          timestep=timestep,
-                         max_flight_time=2000)
+                         max_flight_time=3000)
 
 
 sphclust.print_sphere_ic_summary()

@@ -212,7 +212,7 @@ class Spheresim(object):
             kvecs = np.vstack([k1vec,k2vec,k3vec,k4vec])
             rarr[i+1],tarr[i+1],parr[i+1],rdotarr[i+1],tdotarr[i+1],pdotarr[i+1] = y+np.sum(kvecs.T*kveccoeffs,axis=1)/6
 
-            if rarr[i+1] <= RE_m:
+            if rarr[i+1] <= (RE_m+100):
                 print(f"Crashed into earth {dtsec-DeltaTs[0]:10.2f} s after ejection!")
                 break
 
@@ -284,9 +284,9 @@ class Spheresim(object):
         y = rarr[ifin]*np.sin(tarr[ifin])*np.sin(parr[ifin])
         z = rarr[ifin]*np.cos(tarr[ifin])
         kmtraveled = np.sum(np.sqrt(np.diff(x)**2+np.diff(y)**2+np.diff(z)**2))/1000
-        avgspeed = kmtraveled/tstop
+        avgspeed = kmtraveled/(tstop-parm['tstart'])
 
-        print(f"Flight time      : {tstop:10.2f} s")
+        print(f"Flight time      : {tstop-parm['tstart']:10.2f} s")
         print(f"Distance traveled: {kmtraveled:10.2f} km")
         print(f"Average speed    : {avgspeed:10.2f} km/s")
 
