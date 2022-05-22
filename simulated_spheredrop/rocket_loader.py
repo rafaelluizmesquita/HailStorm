@@ -39,7 +39,7 @@ def load_attitude_data(tlaunch=datetime(2016, 12, 25, 17, 10, 0)):
             attSol = attSol.loc[~attSol.index.duplicated(keep='first')]
 
     return attSol
-def rocketSim(maxalt = 200, plots = False):
+def rocketTrajSim(maxalt = 200, plots = False):
     """
     Rocket trajectory simulation for the Poker Flat Research Range.
 
@@ -67,7 +67,7 @@ def rocketSim(maxalt = 200, plots = False):
     lat,lon,alt = x,np.polyval(latlonc,x), np.polyval(lataltc,x)
 
     return np.array([lat,lon,alt])
-def findDir(z0,maxalt,upleg = True, plots = False):
+def ramSpheres(z0,maxalt,upleg = True, plots = False):
     """
     User rocketSim() (see above) to find the trajectory and estimate the ram direction of the spheres.
     - Input:
@@ -85,6 +85,10 @@ def findDir(z0,maxalt,upleg = True, plots = False):
         - fitlat: Array with latitude of tangent line at the point of release (degrees).
         - fitlon: Array with longitude of tangent line at the point of release (degrees).
         - fitalt: Array with altitude of tangent line at the point of release (km).
+    - Example:
+        - If we want to get the ram direction of a sphere released at 250 km on the downleg of a rocket
+        with apogee of 500 km:
+            lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(250,500, upleg = False)
     """
 
     test = maxalt - z0
@@ -92,7 +96,7 @@ def findDir(z0,maxalt,upleg = True, plots = False):
         raise Exception('Apogee (maxalt) must be larger than altitude of release (z0)',\
                         'Try the following syntax: findDir(z0,maxalt)')
     else:
-        rlat,rlon,ralt = rocketSim(maxalt, plots = False)
+        rlat,rlon,ralt = rocketTrajSim(maxalt, plots = False)
 
         if upleg:
             ind0 = np.where(ralt>z0)[0][0]
