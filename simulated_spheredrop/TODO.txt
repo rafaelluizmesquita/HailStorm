@@ -1,0 +1,10 @@
+- Introduce astropy units so the estimated quantities have units as outputs.
+    - See: https://docs.astropy.org/en/stable/
+- Introduce a flag to run OSSE with and without winds:
+    - Need to output the position, velocity and acceleration (PVA) of the sphere(s)
+    at any given time, as if the previous time step was the zeroeth time step:
+        - delta_PVA(t_n) = PVA_ww(t_n) - PVA_nw(t_n); where delta_PVA(t_n) is the
+        difference between the PVA with winds (_ww) and without winds (_nw). The
+        purpose is to generate a profile of "how much would each sphere be affect-
+        ed by winds?" at any given time step. That will determine how fast and show
+        accurate the GPS/accelerometers/magnetometers  should be.
