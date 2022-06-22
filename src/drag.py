@@ -1,6 +1,6 @@
 import numpy as np
-from constants import Rgas, MMMass
-from vectors import calc_velocity_vec,vecmag
+from .constants import Rgas, MMMass
+from .vectors import calc_velocity_vec,vecmag
 SMALL = 1e-13
 from scipy.interpolate import interp1d
 
@@ -99,19 +99,21 @@ def DragCoeff(ReyN,M,T = 288.16, TW = 288.16):
     S = M*(gamma/2)**.5
     CD = np.array(np.shape(ReyN))
 
+    Tratio = TW/T
+
     if M <= 1.:
-        CD = 24.*(ReyN +S*(4.33+((3.65-1.53*TW/T)/(1+0.353*TW/T))*np.exp(-.0247*ReyN/S)))**-1 +\
+        CD = 24.*(ReyN +S*(4.33+((3.65-1.53*Tratio)/(1+0.353*Tratio))*np.exp(-.0247*ReyN/S)))**-1 +\
         np.exp(-0.5*M/(ReyN**.5))*(((4.5+0.38*(0.3*ReyN+0.48*ReyN**.5))/(1+0.03*ReyN+0.48*ReyN**.5))+\
         0.1*M**2.+0.2*M**8.)+(1-np.exp(-M/ReyN))*0.6*M
     elif M>1 and M<1.75:
         C175 = (0.9+0.34/(1.75**2) +1.86*((1.75/ReyN)**.5)*(2+(2./S**2. +\
-                         1.058*((TW/T)**.5)/S - 1./(S**4))))/(1+1.86*(1.75/ReyN)**.5)
-        C100 = 24.*(ReyN +S*(4.33+((3.65-1.53*TW/T)/(1+0.353*TW/T))*np.exp(-.0247*ReyN/S)))**-1 +\
+                         1.058*((Tratio)**.5)/S - 1./(S**4))))/(1+1.86*(1.75/ReyN)**.5)
+        C100 = 24.*(ReyN +S*(4.33+((3.65-1.53*Tratio)/(1+0.353*Tratio))*np.exp(-.0247*ReyN/S)))**-1 +\
         np.exp(-0.5/(ReyN**.5))*(((4.5+0.38*(0.3*ReyN+0.48*ReyN**.5))/(1+0.03*ReyN+0.48*ReyN**.5))+\
         0.1*M**2.+0.2**8.)+(1-np.exp(-1./ReyN))*0.6
         CD = C100 + (4./3.)*(M-1.)*(C175-C100)
     else:
-        CD = (0.9+0.34/(M**2) +1.86*((M/ReyN)**.5)*(2+(2./S**2. + 1.058*((TW/T)**.5)/S -\
+        CD = (0.9+0.34/(M**2) +1.86*((M/ReyN)**.5)*(2+(2./S**2. + 1.058*((Tratio)**.5)/S -\
             1./(S**4))))/(1+1.86*(M/ReyN)**.5)
 
     return CD

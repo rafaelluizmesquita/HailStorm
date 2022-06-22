@@ -1,4 +1,4 @@
-from constants import RE,g0
+from .constants import RE,g0
 RE_m = RE*1000
 def gravity_and_buoyancy_force(r,rho_atmos,sphere):
     """

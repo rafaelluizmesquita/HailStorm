@@ -1,12 +1,15 @@
 import numpy as np
 import pandas as pd
 from datetime import datetime,timedelta
+import os 
+
 def load_attitude_data(tlaunch=datetime(2016, 12, 25, 17, 10, 0)):
 
-    csvDir = '../data/'
-    csvFile = 'attitudedata.csv'
+    # csvDir = '../data/'
+    csvFile = os.path.join(os.path.dirname(__file__),'../data/attitudedata.csv')
 
-    attSol = pd.read_csv(csvDir+csvFile, skiprows=0)
+    # attSol = pd.read_csv(csvDir+csvFile, skiprows=0)
+    attSol = pd.read_csv(csvFile, skiprows=0)
 
     oldTimeCol = 'time'
     newTimeCol = 'Time'
@@ -39,6 +42,8 @@ def load_attitude_data(tlaunch=datetime(2016, 12, 25, 17, 10, 0)):
             attSol = attSol.loc[~attSol.index.duplicated(keep='first')]
 
     return attSol
+
+
 def rocketTrajSim(maxalt = 200, plots = False):
     """
     Rocket trajectory simulation for the Poker Flat Research Range.
@@ -67,6 +72,8 @@ def rocketTrajSim(maxalt = 200, plots = False):
     lat,lon,alt = x,np.polyval(latlonc,x), np.polyval(lataltc,x)
 
     return np.array([lat,lon,alt])
+
+
 def ramSpheres(z0,maxalt,upleg = True, plots = False):
     """
     User rocketSim() (see above) to find the trajectory and estimate the ram direction of the spheres.
@@ -114,8 +121,10 @@ def ramSpheres(z0,maxalt,upleg = True, plots = False):
 
 
         if plots:
+            import matplotlib.pyplot as plt
             fig = plt.figure()
-            ax = Axes3D(fig)
+            # ax = plt.Axes3D(fig)
+            ax = fig.add_subplot(projection='3d')
             ax.plot(rlon,rlat,ralt, color = 'blue')
             ax.plot(fitlon,fitlat,fitalt, color = 'red')
             widthlat = np.max(fitlat)-np.min(fitlat)
@@ -124,4 +133,5 @@ def ramSpheres(z0,maxalt,upleg = True, plots = False):
             ax.set_ylabel(r'Longitude ($^\circ$)')
             ax.set_zlabel('Altitude (km)')
             plt.show()
+
         return [lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt]
