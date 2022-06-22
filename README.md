@@ -17,3 +17,9 @@ One must successfully load the following modules:
 - The density always increases with decreasing altitude;
 - The vertical wind should be fairly small (~5 m/s max);
 - ???
+
+# To do list:
+
+- Get target function from Wu written up (equation 7);
+- Write optimization function for the equation above (we're assuming T(h) comes from MSIS a priori) (the "proportional relationship replaces wx and wy in the function") (results in \rho and w_z);
+- Use "proportional relationship" to find w_x and w_y.
