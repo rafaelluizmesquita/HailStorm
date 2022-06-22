@@ -10,10 +10,10 @@ One must successfully load the following modules:
 - matplotlib
 - ...
 
+# Assumptions and Restrictions:
 
-# On successfully installing pyglow (as of 2022):
-pyglow seems to have trouble with numpy versions more recent than 1.20.3. So! If using conda, you can create a new environment and force numpy version 1.20.3 with
-```
-conda create --name YOURTHING
-conda install numpy==1.20.3
-```
+- Spheres to be released in pairs of two (with different area to mass ratio) to conserve angular momentum of the rocket;
+- A pair of spheres with two different area to mass ratio (A/m) experience the same atmosphere on the way down;
+- The density always increases with decreasing altitude;
+- The vertical wind should be fairly small (~5 m/s max);
+- ???
