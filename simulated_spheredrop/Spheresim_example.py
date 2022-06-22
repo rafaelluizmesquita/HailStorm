@@ -1,6 +1,6 @@
 import numpy as np
 from datetime import datetime,timedelta
-from sphere import Spheresim
+from hailstorm.src.sphere import Spheresim
 
 ##TO DO:
 # Consider rotating rocket position, velocity to geocentric coords?

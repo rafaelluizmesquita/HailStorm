@@ -1,5 +1,5 @@
 import numpy as np
-from constants import RE,Omega  # rate of Earth's rotation
+from .constants import RE,Omega  # rate of Earth's rotation
 """
 Equations of motion for an object in a rotating frame of reference, 
 subject to forces of gravity, buoyancy, and drag

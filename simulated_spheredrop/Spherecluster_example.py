@@ -1,7 +1,8 @@
 import numpy as np
 from datetime import datetime,timedelta
-from sphere import Spheresim,Spherecluster
-from rocket_loader import load_attitude_data
+
+from hailstorm.src.sphere import Spheresim,Spherecluster
+from hailstorm.src.rocket_loader import load_attitude_data
 
 ##################################################
 # Setup spheres
@@ -82,7 +83,7 @@ import matplotlib.pyplot as plt
 
 plt.ion()
 
-from plotting import trajectoryplot_sphere,trajectoryplot_cart,plot_payload_basis_vectors
+from hailstorm.src.plotting import trajectoryplot_sphere,trajectoryplot_cart,plot_payload_basis_vectors
 
 icenter = np.argmin(np.abs(spheresdict['T_release'][0]-ts_flight))
 trajectoryplot_sphere(sphclust,ts_gdlat[icenter],ts_glon[icenter],dlat=20,dlon=50)

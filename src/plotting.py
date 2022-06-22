@@ -1,9 +1,9 @@
 import numpy as np
-from geodesy import geodetic2geocentricXYZ
+from .geodesy import geodetic2geocentricXYZ
 import matplotlib as mpl
 from mpl_toolkits.mplot3d import Axes3D
 import matplotlib.pyplot as plt
-from constants import RE
+from .constants import RE
 
 def sphpoints(gclat,gclon,dlat=10,dlon=10):
     dlathaslen = hasattr(dlat,'__len__')
