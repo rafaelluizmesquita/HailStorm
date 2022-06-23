@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 from datetime import datetime,timedelta
 import os 
+from .geodesy import geodetic2geocentricXYZ,ECEFtoENUMatrix
 
 def load_attitude_data(tlaunch=datetime(2016, 12, 25, 17, 10, 0)):
 
@@ -135,3 +136,19 @@ def ramSpheres(z0,maxalt,upleg = True, plots = False):
             plt.show()
 
         return [lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt]
+
+
+def get_ram_unitvec_ENU(lats,lons,alts):
+    x,y,z = geodetic2geocentricXYZ(lats, lons, alts, returnR = False, degrees = True)
+    dx,dy,dz = np.diff(x),np.diff(y),np.diff(z)
+
+    # ds = np.sqrt(dx**2+dy**2+dz**2)
+    ramvecECEF = np.vstack([dx,dy,dz])
+    ramvecECEF = ramvecECEF/np.sqrt(np.sum(ramvecECEF**2,axis=0))
+    
+    ECEFtoENU = ECEFtoENUMatrix(lons, lats)
+    ramvecENU = []
+    ramvecENU = np.vstack([ECEFtoENU[:,:,i]@ramvecECEF[:,i].flatten() for i in range(len(lons)-1)])
+    return ramvecENU
+
+

@@ -49,6 +49,16 @@ def geod2geoc(gdlat, height, X, Z):
     return theta, r, B_th, B_r
 
  
+def geodetic2geocentriclat(geodeticlat, degrees = True):
+    """ geodeticlat is geodetic latitude (not colat). Output is geocentric latitude, WGS84 is assumed"""
+    if degrees:
+        conv = d2r
+    else:
+        conv = 1.
+
+    return np.arctan((1 - WGS84_e2)*np.tan(geodeticlat*conv)) / conv
+
+
 def geoc2geod(theta, r, B_th, B_r):
     """
     gdlat, height, X, Z = geod2lat(theta, r, B_th, B_r)
@@ -148,3 +158,11 @@ def geodetic2geocentricXYZ(geodeticlat, geodeticlon, height, returnR = False, de
         return np.linalg.norm([x, y, z])
     else:
         return x, y, z
+
+
+def ECEFtoENUMatrix(lon, gclat):
+    phi = np.deg2rad(lon)
+    lamb = np.deg2rad(gclat)
+    return np.stack([np.vstack([             -np.sin(phi),               np.cos(phi),  np.zeros(phi.size)]),
+                     np.vstack([-np.sin(lamb)*np.cos(phi), -np.sin(lamb)*np.sin(phi),        np.cos(lamb)]),
+                     np.vstack([ np.cos(lamb)*np.cos(phi),  np.cos(lamb)*np.sin(phi),        np.sin(lamb)])])

@@ -30,6 +30,7 @@ def frdotdot(T,r,t,p,
 
     return rdotdot
 
+
 def ftdotdot(T,r,t,p,
              rdot,tdot,pdot,
              a_drag_t,
@@ -54,10 +55,23 @@ def frdot(T,r,t,p,
           rdot,tdot,pdot):
     return rdot
 
+
 def ftdot(T,r,t,p,
           rdot,tdot,pdot):
     return tdot
 
+
 def fpdot(T,r,t,p,
           rdot,tdot,pdot):
     return pdot
+
+
+def centrifugal_coriolis(T,r,t,p,
+                         rdot,tdot,pdot,
+                         Omega=Omega):
+
+    rdotdot = r * np.sin(t)**2 * (2*Omega*pdot+Omega**2)
+    tdotdot = np.sin(t)*np.cos(t) * (2*Omega*pdot+Omega**2)
+    pdotdot = -2 * Omega * (rdot/r + tdot/np.tan(t))
+
+    return np.array([rdotdot,tdotdot,pdotdot])

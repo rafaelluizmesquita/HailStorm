@@ -132,3 +132,63 @@ def plot_payload_basis_vectors(sphclust):
     ax.plot(zaxis[:,1],label='z axis, N')
     ax.plot(zaxis[:,2],label='z axis, U')
 
+
+def plot_comparison_of_spheres(ax,sph0,sph1,xname,yname,
+                               sph1kw=dict(color='black',lw=1,label=r'Sphere 1'),
+                               sph2kw=dict(color='gray',lw=3,ls='--',label=r'Sphere 2'),
+                               xlabel=None,
+                               ylabel=None,
+                               absx=False,
+                               absy=False,
+                               zorders=[10,0],
+):
+
+    if xname == 'index':
+        x1 = sph0.result.index
+        x2 = sph1.result.index
+    else:
+        x1 = sph0.result[xname]
+        x2 = sph1.result[xname]
+
+    if yname == 'index':
+        y1 = sph0.result.index
+        y2 = sph1.result.index
+    else:
+        y1 = sph0.result[yname]
+        y2 = sph1.result[yname]
+
+    if xlabel is None:
+        xlabel = xname
+    if ylabel is None:
+        ylabel = yname
+
+    if absx:
+        x1,x2 = np.abs(x1),np.abs(x2)
+        xlabel = 'Abs ' + xlabel
+
+    if absy:
+        y1,y2 = np.abs(y1),np.abs(y2)
+        ylabel = 'Abs ' + ylabel
+
+
+    l1 = ax.plot(x1,y1,**sph1kw,zorder=zorders[0])
+    l2 = ax.plot(x2,y2,**sph2kw,zorder=zorders[1])
+
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+
+    return l1,l2
+
+
+def plot_rho_vs_rhoest_yuan2017(ax,sph,
+                                rhokw=dict(color='black',lw=1,label=r'$\rho$'),
+                                rhoestkw=dict(color='red',lw=4,ls=':',label=r'$\rho_{\mathrm{est}}$',alpha=0.6),
+):
+
+    rho = sph.result['rho']
+    rhoest = sph.get_rho_estimate()
+    rhol = ax.plot(rho,sph.result['h_km'].values,**rhokw)
+    rhoestl = ax.plot(rho,sph.result['h_km'].values,**rhoestkw)
+
+    return rhol,rhoestl
+
