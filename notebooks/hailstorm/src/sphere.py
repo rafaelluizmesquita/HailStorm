@@ -1,0 +1,840 @@
+import numpy as np
+from datetime import datetime,timedelta
+import pandas as pd
+
+from .gravity_buoyancy import gravity_force,buoyancy_force
+from .drag import calculate_dragaccel_vector,Reynolds,Mach,DragCoeff
+from .atmosphere import atmos_model_rho_and_T,get_neutral_wind
+
+havepurehwmfunc = False
+try:
+    from .atmosphere import get_neutral_wind_purehwm
+    havepurehwmfunc = True
+except:
+    # print("Couldn't get 'get_neutral_wind_purehwm'!")
+    pass
+from .eqs_of_motion import frdotdot, ftdotdot, fpdotdot, frdot, ftdot, fpdot, centrifugal_coriolis
+from .geodesy import geoc2geod,geod2geoc,geodetic2geocentricXYZ,ECEFtoENUMatrix,geodetic2geocentriclat
+
+from .vectors import vecmag
+from .param_estimates import get_Yuan2017_rhoestimate
+
+from .constants import RE,Omega  # Earth radius, rate of Earth's rotation
+RE_m = RE*1000
+
+DEFAULT_TSTEP = 0.5
+
+class Spheresim(object):
+
+    def __init__(self,alt_km0,gdlat0,glon0,
+                 vel_enu0,
+                 datetime0,
+                 timestep=DEFAULT_TSTEP,
+                 tstart=0,
+                 tend=1000,
+                 min_gcaltitude_km=30,
+                 spheremass=0.28,  #
+                 sphereradius=0.6,
+                 use_neutralwindfunc='get_neutral_wind',
+                 # neutralwindf_parmdict=dict(scalingU = 2.05,scalingV = 1.25, scalingW = 0.005, k = 0.1),
+                 neutralwindf_parmdict=dict(),
+                 get_debug_vars=True,
+                 HWMparams=None,
+                 sunlightparams=None):
+        """
+        alt_km0       : Initial (geodetic) altitude [km]
+        gdlat0        : Initial (geodetic) lat      [deg]
+        glon0         : Initial lon (NOTE: geodlon == geoclon == geoglon)
+        vel_enu0      : Initial velocity in geodetic ENU coordinates [m/s]
+
+        datetime0     : datetime obj (needed for external model calculations, e.g., MSIS, HWM)
+        timestep      : Simulation timestep         [s]
+        spheremass    : Sphere mass                 [kg]
+        sphereradius  : Sphere radius               [m]
+
+        min_gcaltitude_km : Altitude (actually height above assumed spherical Earth) at which to stop simulation
+
+        """
+
+        # gdlat, height, X, Z = geoc2geod(theta, r, B_th, B_r)
+
+        assert alt_km0>0,"Initial altitude must be greater than zero!"
+        assert len(vel_enu0)==3,"ENU velocity vector (in m/s) must have three elements!"
+
+        sphere = dict(mass=spheremass,
+                      radius=sphereradius)
+        sphere['V'] = 4/3*np.pi*sphere['radius']**3 # m^3
+        sphere['A'] = np.pi*sphere['radius']**2 # m^2
+        sphere['d'] = sphere['radius']*2
+
+        h = timestep            # shorthand
+        nsteps = int((tend-tstart)//h)+1
+
+        self.result = None      # This gets created after we call self.run()
+        self._altfuncs = None
+
+        if callable(use_neutralwindfunc):
+            print("Using custom neutral wind function ...")
+            self._neutralwindf = use_neutralwindfunc
+        elif (use_neutralwindfunc == 'get_neutral_wind') or (use_neutralwindfunc is None):
+            print("Using HWM + Rafael's mods for neutral wind")
+            self.neutralwindf = get_neutral_wind
+        # if (use_neutralwindfunc == 'get_neutral_wind_purehwm') and havepurehwmfunc:
+        #     print("Using pure HWM for neutral wind!")
+        #     self._neutralwindf = get_neutral_wind_purehwm
+        # else:
+        #     print("Using modified HWM for neutral wind!")
+        # self._neutralwindf = get_neutral_wind
+
+        self._neutralwindf_parmdict = neutralwindf_parmdict
+
+        self.initparms = dict(alt_km=alt_km0,
+                              gdlat=gdlat0,
+                              glon=glon0,
+                              vel_enu=vel_enu0,
+                              date=datetime0,
+                              tstep=h,
+                              tstart=tstart,
+                              tend=tend,
+                              min_gcaltitude_km=min_gcaltitude_km,
+                              nsteps=nsteps,
+                              sphere=sphere,
+                              sunlightparams=sunlightparams,
+                              get_debug_vars=get_debug_vars)
+
+    def solve(self):
+
+        print("Spheresim.solve() is deprecated! Use Spheresim.run() instead")
+        self.run()
+
+    def run(self):
+
+        parm = self.initparms
+        N = parm['nsteps']
+        h = parm['tstep']
+        min_gcaltitude_m = parm['min_gcaltitude_km']*1000
+        get_debug = parm['get_debug_vars']
+
+        get_neutral_windf = lambda T,h_km,gdlat,glon: self._neutralwindf(T,h_km,gdlat,glon,**self._neutralwindf_parmdict)
+
+        # Convert initial (geodetic) lat, altitude, and velocity components to geocentric
+        theta0, r0_km, vtheta0, vr0 = geod2geoc(parm['gdlat'], parm['alt_km'],
+                                             parm['vel_enu'][1], -parm['vel_enu'][2])
+
+        r0,t0,p0 = r0_km*1000,np.deg2rad(theta0),np.deg2rad(parm['glon'])
+        # vr0,vt0,vp0 = parm['vel_enu'][2],-parm['vel_enu'][1],parm['vel_enu'][0]
+        vr0,vt0,vp0 = vr0,vtheta0,parm['vel_enu'][0]
+
+        DeltaTs = np.arange(parm['tstart'],parm['tend']+h,h)
+        htd = timedelta(seconds=h)      # "h timedelta"
+        htd2 = timedelta(seconds=h/2)      # "h timedelta half"
+
+        datetimes = [parm['date']+htd*i for i in range(N)]
+
+        # Make empty arrays to hold model output
+        rarr,tarr,parr = np.zeros(N),np.zeros(N),np.zeros(N)
+        rdotarr,tdotarr,pdotarr = np.zeros(N),np.zeros(N),np.zeros(N)
+        rvelarr,tvelarr,pvelarr = np.zeros(N),np.zeros(N),np.zeros(N)
+
+        if get_debug:
+            altarr = np.zeros(N)
+            rhoarr = np.zeros(N)
+            vneutr_sph_arr = np.zeros((N,3))
+            T_atmosarr = np.zeros(N)
+            T_spherearr = np.zeros(N)
+            gravarr = np.zeros(N)
+            buoyarr = np.zeros(N)
+            dragrarr = np.zeros(N)
+            dragtarr = np.zeros(N)
+            dragparr = np.zeros(N)
+            ccrarr = np.zeros(N)  # 'cc' = 'centrifugal, coriolis'
+            cctarr = np.zeros(N)
+            ccparr = np.zeros(N)
+
+        # Load in initial values
+        rarr[0] = r0
+        tarr[0] = t0
+        parr[0] = p0
+
+        rdotarr[0] = vr0
+        tdotarr[0] = vt0/r0
+        pdotarr[0] = vp0/r0/np.sin(t0)
+
+        kveccoeffs = np.array([1,2,2,1])
+
+        ##################################################
+        # MAIN LOOP
+        i = 0
+        while i < (N-1):
+
+
+
+            T = datetimes[i]
+            dtsec = DeltaTs[i]
+            r,t,p = rarr[i],tarr[i],parr[i]
+            rdot,tdot,pdot = rdotarr[i],tdotarr[i],pdotarr[i]
+
+            if (i % 100) == 0:
+                print(f"i = {i}, t = {i*h}, alt = {(rarr[i]-RE_m)/1000}")
+            ####################
+            # k1 vector
+            rtpargs1 = (T,r,t,p,rdot,tdot,pdot)
+
+            output1 = calculate_forces(*rtpargs1,parm['sphere'],
+                                       get_neutral_windf,
+                                       return_debug=get_debug,
+                                       sunlightparams=parm['sunlightparams'])
+            a_gravity_r1,a_buoyancy_r1,a_drag_vec1 = output1[0:3]
+            a_drag_r1,a_drag_t1,a_drag_p1 = a_drag_vec1
+
+            if get_debug:
+                rhoarr[i],T_atmosarr[i],T_spherearr[i],vneutr_sph_arr[i,:] = output1[3:7]
+                gravarr[i] = a_gravity_r1
+                buoyarr[i] = a_buoyancy_r1
+                dragrarr[i],dragtarr[i],dragparr[i] = a_drag_r1,a_drag_t1,a_drag_p1
+
+                ccrarr[i],cctarr[i],ccparr[i] = centrifugal_coriolis(*rtpargs1)
+
+            a_gravandbuoyancy_r1 = a_gravity_r1+a_buoyancy_r1
+            k1vec = np.array([frdot(*rtpargs1),
+                              ftdot(*rtpargs1),
+                              fpdot(*rtpargs1),
+                              frdotdot(*rtpargs1,a_drag_r1,a_gravandbuoyancy_r1,Omega=Omega),
+                              ftdotdot(*rtpargs1,a_drag_t1,Omega=Omega),
+                              fpdotdot(*rtpargs1,a_drag_p1,Omega=Omega)])
+
+            ####################
+            # k2 vector
+            rtpargs2 = (T+htd2,
+                        r+h*k1vec[0]/2,t+h*k1vec[1]/2,p+h*k1vec[2]/2,
+                        rdot+h*k1vec[3]/2,tdot+h*k1vec[4]/2,pdot+h*k1vec[5]/2)
+
+            output2 = calculate_forces(*rtpargs2,parm['sphere'],
+                                       get_neutral_windf,
+                                       return_debug=False,
+                                       sunlightparams=parm['sunlightparams'])
+            a_gravity_r2,a_buoyancy_r2,a_drag_vec2 = output2[0:3]
+            a_gravandbuoyancy_r2 = a_gravity_r2+a_buoyancy_r2
+            a_drag_r2,a_drag_t2,a_drag_p2 = a_drag_vec2
+
+            k2vec = np.array([frdot(*rtpargs2),
+                              ftdot(*rtpargs2),
+                              fpdot(*rtpargs2),
+                              frdotdot(*rtpargs2,a_drag_r2,a_gravandbuoyancy_r2,Omega=Omega),
+                              ftdotdot(*rtpargs2,a_drag_t2,Omega=Omega),
+                              fpdotdot(*rtpargs2,a_drag_p2,Omega=Omega)])
+
+            ####################
+            # k3 vector
+            rtpargs3 = (T+htd2,
+                        r+h*k2vec[0]/2,t+h*k2vec[1]/2,p+h*k2vec[2]/2,
+                        rdot+h*k2vec[3]/2,tdot+h*k2vec[4]/2,pdot+h*k2vec[5]/2)
+
+            output3 = calculate_forces(*rtpargs3,parm['sphere'],
+                                       get_neutral_windf,
+                                       return_debug=False,
+                                       sunlightparams=parm['sunlightparams'])
+            a_gravity_r3,a_buoyancy_r3,a_drag_vec3 = output3[0:3]
+            a_gravandbuoyancy_r3 = a_gravity_r3+a_buoyancy_r3
+            a_drag_r3,a_drag_t3,a_drag_p3 = a_drag_vec3
+
+            k3vec = np.array([frdot(*rtpargs3),
+                              ftdot(*rtpargs3),
+                              fpdot(*rtpargs3),
+                              frdotdot(*rtpargs3,a_drag_r3,a_gravandbuoyancy_r3,Omega=Omega),
+                              ftdotdot(*rtpargs3,a_drag_t3,Omega=Omega),
+                              fpdotdot(*rtpargs3,a_drag_p3,Omega=Omega)])
+
+            ####################
+            # k4 vector
+            rtpargs4 = (T+htd,
+                        r+h*k3vec[0],t+h*k3vec[1],p+h*k3vec[2],
+                        rdot+h*k3vec[3],tdot+h*k3vec[4],pdot+h*k3vec[5])
+
+            output4 = calculate_forces(*rtpargs4,parm['sphere'],
+                                       get_neutral_windf,
+                                       return_debug=False,
+                                       sunlightparams=parm['sunlightparams'])
+            a_gravity_r4,a_buoyancy_r4,a_drag_vec4 = output4[0:3]
+            a_gravandbuoyancy_r4 = a_gravity_r4+a_buoyancy_r4
+            a_drag_r4,a_drag_t4,a_drag_p4 = a_drag_vec4
+
+            k4vec = np.array([frdot(*rtpargs4),
+                              ftdot(*rtpargs4),
+                              fpdot(*rtpargs4),
+                              frdotdot(*rtpargs4,a_drag_r4,a_gravandbuoyancy_r4,Omega=Omega),
+                              ftdotdot(*rtpargs4,a_drag_t4,Omega=Omega),
+                              fpdotdot(*rtpargs4,a_drag_p4,Omega=Omega)])
+
+
+            ####################
+            # Assemble 'em
+            y = np.array([r,t,p,rdot,tdot,pdot])
+            kvecs = np.vstack([k1vec,k2vec,k3vec,k4vec])
+            rarr[i+1],tarr[i+1],parr[i+1],rdotarr[i+1],tdotarr[i+1],pdotarr[i+1] = y+np.sum(kvecs.T*kveccoeffs,axis=1)/6
+            # print(f'Altitude of sphere is {(rarr[i+1]-RE_m)/1e3}')
+            if rarr[i+1] <= (RE_m+min_gcaltitude_m):
+                # print(f"Crashed into earth {dtsec-DeltaTs[0]:10.2f} s after ejection!")
+                print(f"Reached {min_gcaltitude_m/1000:.1f}-km altitude {dtsec-DeltaTs[0]:10.2f} s after ejection!")
+
+                break
+
+            i+= 1
+
+
+        tstop = DeltaTs[i]
+
+        # Calc gravity and such, if requested, for last timestep
+        if get_debug:
+            rtpargsl = (datetimes[i],rarr[i],tarr[i],parr[i],rdotarr[i],tdotarr[i],pdotarr[i])
+
+            outputl = calculate_forces(*rtpargsl,parm['sphere'],
+                                       get_neutral_windf,
+                                       return_debug=get_debug,
+                                       sunlightparams=parm['sunlightparams'])
+            a_gravity_rl,a_buoyancy_rl,a_drag_vecl = outputl[0:3]
+            # a_gravandbuoyancy_rl = a_gravity_rl+a_buoyancy_rl
+            a_drag_rl,a_drag_tl,a_drag_pl = a_drag_vecl
+
+            ccrarr[i],cctarr[i],ccparr[i] = centrifugal_coriolis(*rtpargsl)
+
+            rhoarr[i],T_atmosarr[i],T_spherearr[i],vneutr_sph_arr[i,:] = outputl[3:7]
+            gravarr[i] = a_gravity_rl
+            buoyarr[i] = a_buoyancy_rl
+            dragrarr[i],dragtarr[i],dragparr[i] = a_drag_rl,a_drag_tl,a_drag_pl
+
+        # Use these to reduce number of computations
+        rarr_km = rarr/1000
+        tarr_deg = np.rad2deg(tarr)
+
+        # Calculate latitude longitude
+        gclat,gclon = 90-tarr_deg,np.rad2deg(parr)
+
+        # Velocities in theta and phi direction
+        tvel = rarr*tdotarr
+        pvel = rarr*np.sin(tarr)*pdotarr
+
+        # Convert geocentric to geodetic
+        gdlat, h_km, velgd_N, velgd_D = geoc2geod(tarr_deg, rarr_km, tvel, rdotarr)
+        _, _, draggd_N, draggd_D = geoc2geod(tarr_deg, rarr_km, dragtarr, dragrarr)
+        _, _, grav_N, grav_D = geoc2geod(tarr_deg, rarr_km, rarr*0, gravarr)
+        _, _, buoy_N, buoy_D = geoc2geod(tarr_deg, rarr_km, rarr*0, buoyarr)
+        _, _, vneutr_gd_N, vneutr_gd_D = geoc2geod(tarr_deg, rarr_km, vneutr_sph_arr[:,1], vneutr_sph_arr[:,0])
+
+        _, _, cc_gd_N, cc_gd_D = geoc2geod(tarr_deg, rarr_km, cctarr, ccrarr)
+
+        # For reference, velocity components in geocentric coords:
+        # velgc_E = pvel
+        # velgc_N = -tvel
+        # velgc_U = rdotarr
+
+        # Store results
+        ifin = slice(None,i+1)
+        result = dict(t_elapsed=DeltaTs[ifin],
+                      h_km=h_km[ifin],  # km
+                      gdlat=gdlat[ifin],  # deg, geodetic coords
+                      glon=gclon[ifin],   # deg, geographic coords (longitude is the same in geodetic and geocentric coords)
+                      velE=pvel[ifin],    # m/s
+                      velN=velgd_N[ifin],  # m/s
+                      velU=-velgd_D[ifin])  # m/s
+
+        self.result = pd.DataFrame(result,index=DeltaTs[ifin])
+
+        if get_debug:
+            self.result['rho'] = rhoarr[ifin]  # kg/m3
+            self.result['T_atmos'] = T_atmosarr[ifin]  # K
+            self.result['T_sphere'] = T_spherearr[ifin]  # K
+
+            self.result['accel_dragE'] = dragparr[ifin]  # m/s^2
+            self.result['accel_dragN'] = draggd_N[ifin]  # m/s^2
+            self.result['accel_dragU'] = -draggd_D[ifin]  # m/s^2
+
+            self.result['accel_gravityE'] = 0         # m/s^2
+            self.result['accel_gravityN'] = grav_N[ifin]  # m/s^2
+            self.result['accel_gravityU'] = -grav_D[ifin]  # m/s^2
+
+            self.result['accel_buoyancyE'] = 0         # m/s^2
+            self.result['accel_buoyancyN'] = buoy_N[ifin]  # m/s^2
+            self.result['accel_buoyancyU'] = -buoy_D[ifin]  # m/s^2
+
+            # NOTE: Coriolis PLUS centrifugal!!! (I think!)
+            self.result['accel_coriolisE'] = ccparr[ifin]         # m/s^2
+            self.result['accel_coriolisN'] = cc_gd_N[ifin]  # m/s^2
+            self.result['accel_coriolisU'] = -cc_gd_D[ifin]  # m/s^2
+
+            self.result['Uwind'] = vneutr_sph_arr[ifin,2]          # Eastward wind, m/s
+            self.result['Vwind'] = vneutr_gd_N[ifin]               # Northward wind, m/s
+            self.result['Wwind'] = -vneutr_gd_D[ifin]              # Upward wind, m/s
+
+            # Reorder columns for niceness' sake
+            cols = ['t_elapsed','h_km','gdlat','glon',
+                    'velE','velN','velU',
+                    'Uwind','Vwind','Wwind',
+                    'rho','T_atmos','T_sphere',
+                    'accel_dragE','accel_dragN','accel_dragU',
+                    'accel_gravityE','accel_gravityN','accel_gravityU',
+                    'accel_buoyancyE','accel_buoyancyN','accel_buoyancyU',
+                    'accel_coriolisE','accel_coriolisN','accel_coriolisU']
+            self.result = self.result[cols]
+
+        # Calculated distance and average speed
+        x = rarr[ifin]*np.sin(tarr[ifin])*np.cos(parr[ifin])
+        y = rarr[ifin]*np.sin(tarr[ifin])*np.sin(parr[ifin])
+        z = rarr[ifin]*np.cos(tarr[ifin])
+        kmtraveled = np.sum(np.sqrt(np.diff(x)**2+np.diff(y)**2+np.diff(z)**2))/1000
+        avgspeed = kmtraveled/(tstop-parm['tstart'])
+
+        print(f"Flight time      : {tstop-parm['tstart']:10.2f} s")
+        print(f"Distance traveled: {kmtraveled:10.2f} km")
+        print(f"Average speed    : {avgspeed:10.2f} km/s")
+
+    def get_geod_velocity_vec(self):
+
+        return np.vstack([self.result['velE'].values,
+                          self.result['velN'].values,
+                          self.result['velU'].values]).T
+
+    def get_geod_relative_velocity_vec(self):
+        """
+        Get the velocity of the sphere in the reference frame of the neutral wind
+        """
+
+        return np.vstack([self.result['velE'].values-self.result['Uwind'].values,
+                          self.result['velN'].values-self.result['Vwind'].values,
+                          self.result['velU'].values-self.result['Wwind'].values]).T
+
+    def get_geod_dragaccel_vec(self):
+
+        return np.vstack([self.result['accel_dragE'].values,
+                          self.result['accel_dragN'].values,
+                          self.result['accel_dragU'].values]).T
+
+    def get_dragcoeff(self):
+        """
+        Get the sphere drag coefficient
+        """
+
+        rho_atmos = self.result['rho'].values
+
+        speedrel = vecmag(self.get_geod_relative_velocity_vec())
+        sphere = self.initparms['sphere']
+        T_atmos = self.result['T_atmos'].values
+        T_sphere = self.result['T_sphere'].values
+
+        ReyN = Reynolds(rho_atmos,speedrel,sphere['d'],T_atmos)
+        Ma = Mach(speedrel,T_atmos)
+
+        # Cd = DragCoeff(ReyN,Ma,
+        #                T=T_atmos,
+        #                TW=T_sphere)
+
+        Cd = np.array([DragCoeff(Rey,M,T=Ta,TW=Ts) for Rey,M,Ta,Ts in zip(ReyN,Ma,T_atmos,T_sphere)])
+
+        return Cd
+
+    def get_ecef_coordinates(self):
+        res = self.result
+        gdlat,glon,alt = res['gdlat'],res['glon'],res['h_km']
+        x,y,z = geodetic2geocentricXYZ(gdlat,glon,alt)
+
+        self.result['xecef'] = x
+        self.result['yecef'] = y
+        self.result['zecef'] = z
+
+    def get_rho_estimate(self):
+        sphere = self.initparms['sphere']
+        m = sphere['mass']
+        A = sphere['A']
+        a_dz = self.result['accel_dragU'].values
+        CD = self.get_dragcoeff()
+        V = vecmag(self.get_geod_relative_velocity_vec())
+        vz = self.result['velU'].values
+
+        return get_Yuan2017_rhoestimate(m,a_dz,A,CD,V,vz)
+
+    def get_gd_coords(self):
+
+        gdlat = self.result['gdlat'].values
+        glon = self.result['glon'].values
+        h_km = self.result['h_km'].values
+
+        return h_km,gdlat,glon
+
+    def get_gc_coords(self):
+
+        gdlat = self.result['gdlat'].values
+        glon = self.result['glon'].values
+        h_km = self.result['h_km'].values
+
+        theta, r0_km, _, _ = geod2geoc(gdlat, h_km,
+                                       0*gdlat, 0*gdlat)
+
+        return r0_km*1000,90.-theta,glon
+
+    def get_results_as_function_of_altitude(self):
+        """
+        # Make functions that let us plot various quantities as functions of altitude
+        """
+        if self._altfuncs is not None:
+            return self._altfuncs
+
+        if self.result is None:
+            print("Simulation results not yet available! Execute Spheresim.run() first")
+            return dict()
+
+        df = self.result
+        if len(np.where(np.diff(df['h_km']) > 0)[0]) == 0:
+            print('H_KM')
+            print(df['h_km'])
+        assert len(np.where(np.diff(df['h_km']) > 0)[0]) == 0,"Altitude is not monotonic! Can't make dictionary of interpolation functions ..."
+
+        from scipy.interpolate import interp1d
+
+        cols = list(df.columns)
+        cols.remove('h_km')
+        x = df['h_km'].values
+
+        interpfuncs = dict()
+        for yname in cols:
+            y = df[yname].values
+            f = interp1d(x,y)
+            interpfuncs[yname] = f
+
+        # Also do time elapsed
+
+        self._altfuncs = interpfuncs
+
+        return interpfuncs
+
+    def get_displacement_vector_ECEF_between_altitudes(self,alts):
+
+        altfuncs = self.get_results_as_function_of_altitude()
+
+        x,y,z = altfuncs['xecef'](alts),altfuncs['yecef'](alts),altfuncs['zecef'](alts)
+        gdlat = altfuncs['gdlat'](alts)
+        glon = altfuncs['glon'](alts)
+
+        dx,dy,dz = np.diff(x),np.diff(y),np.diff(z)
+        ds = np.sqrt(dx**2+dy**2+dz**2)
+        displacementvecECEF = np.vstack([dx,dy,dz])
+
+        return displacementvecECEF
+
+    def get_displacement_vector_ENU_between_altitudes(self,alts):
+
+        altfuncs = self.get_results_as_function_of_altitude()
+
+        displacementvecECEF = self.get_displacement_vector_ECEF_between_altitudes(alts)
+
+        glon = altfuncs['glon'](alts)
+        gdlat = altfuncs['gdlat'](alts)
+        gclat = geodetic2geocentriclat(gdlat)
+        ECEFtoENU = ECEFtoENUMatrix(glon, gclat)
+        displacementvecENU = []
+        displacementvecENU = np.vstack([ECEFtoENU[:,:,i]@displacementvecECEF[:,i].flatten() for i in range(len(alts)-1)])
+
+        return displacementvecENU
+
+    def print_ic_summary(self):
+        parm = self.initparms
+        startdt = parm['date']+timedelta(seconds=parm['tstart'])
+        maxdt = parm['date']+timedelta(seconds=parm['tend'])
+
+        startdtstr,maxdtstr = map(lambda x: x.strftime("%Y-%m-%d %H:%M:%S"), (startdt,maxdt))
+        print("Sphere properties")
+        print("-----------------")
+        print(f"Mass   : {parm['sphere']['mass']:5.3f} kg")
+        print(f"Radius : {parm['sphere']['radius']:5.3f} m")
+        print("")
+        print("Initial conditions")
+        print("------------------")
+        print("tstart, tmax            : {:20s}, {:20s}".format(startdtstr,maxdtstr))
+        print("Initial alt, gdlat, glon: {:6.2f} {:6.2f} {:6.2f}".format(parm['alt_km'],
+                                                                         parm['gdlat'],
+                                                                         parm['glon']))
+        print("Initial velocity (ENU)  : {:6.2f} {:6.2f} {:6.2f}".format(*parm['vel_enu']))
+
+
+class Spherecluster(object):
+
+    def __init__(self,ts_flight,ts_alt_km,ts_gdlat,ts_glon,spheresdict,datetime0,
+                 ts_DCM=None,
+                 timestep=DEFAULT_TSTEP,
+                 max_flight_time=2000,
+                 # use_neutralwindfunc='get_neutral_wind',
+                 neutralwindf_parmdict=dict()):
+
+        """
+        INPUT
+        =====
+        ts_flight       : Elapsed time since launch                   [s]
+        ts_alt_km       : Rocket altitude time series                 [km]
+        ts_gdlat        : Rocket geodetic latitude time series        [deg]
+        ts_glon         : Rocket          longitude time series       [deg]
+        spheresdict     : Dictionary containing keys
+                           'mass'           : List of each sphere's mass   [kg]
+                           'radius'         : List of each sphere's radius [m]
+                           'T_release'      : List of times (rel. to launch) at which to release spheres [s]
+                           'eject_speed'    : Contribution to sphere speed from ejection [m/s]
+                           'payload_angle'  : Angle in payload y-z plane   [deg]
+
+        DCM (optional): 3x3 direction cosine matrix time series, gives transformation from payload coordinates to geodetic ENU
+        timestep        : Timestep to use for stepping Runge-Kutta algorithm [s]
+        max_flight_time : Maximum amount of time that any sphere can be airborne [s]
+
+        # EXAMPLE
+        spheresdict = dict(mass=[0.3,0.3,0.3,0.4,0.4,0.5],
+                           radius=[0.6,0.6,0.5,0.5,0.4,0.6],
+                           T_release=[500,505,510,515,520,525],
+                           eject_speed=[20,20,20],
+                           payload_angle=[0,90,180])
+        """
+
+        self.nSpheres = len(spheresdict['mass'])
+        self.tstep = timestep
+        self.spheres = []       # Initiate list that holds Spheresim objects
+        self.DCM = ts_DCM
+        self.have_payload_enu_vectors = False
+
+        # Safety check to make sure user gives equal # of parameters for each sphere
+        for key,item in spheresdict.items():
+            assert len(item) == self.nSpheres,f"Length of '{key}' in spheresdict ({len(item)}) doesn't match length of 'mass' ({self.nSpheres})!"
+
+        self.t0 = datetime0
+        self.trajectory = pd.DataFrame({'alt_km':ts_alt_km,
+                                        'gdlat':ts_gdlat,
+                                        'glon':ts_glon},
+                                       index=ts_flight)
+
+        # Calculate velocity of rocket in geodetic ENU coordinates
+        vel_gd_enu = get_rocket_velocity(ts_flight,ts_alt_km,ts_gdlat,ts_glon)
+
+
+        # Make individual sphere dictionaries
+        sphdict_list = []
+        for i in range(self.nSpheres):
+            tmpdict = {key:item[i] for key,item in spheresdict.items()}
+            sphdict_list.append(tmpdict)
+
+
+        if self.DCM is not None:
+            payx,payy,payz = self.get_payloadframe_vectors()
+
+
+        # Get initial conditions from rocket stuff
+        for i in range(self.nSpheres):
+            sphM = sphdict_list[i]['mass']
+            sphRadius = sphdict_list[i]['radius']
+            sphAngle = sphdict_list[i]['payload_angle']
+            ejSpeed = sphdict_list[i]['eject_speed']
+
+            T_release = spheresdict['T_release'][i]
+            # get index for nearest ts_flight
+            i_flight = np.argmin(np.abs(T_release-ts_flight))
+
+            alt_km0 = ts_alt_km[i_flight]
+            gdlat0 = ts_gdlat[i_flight]
+            glon0 = ts_glon[i_flight]
+            tstart = ts_flight[i_flight]
+            tend = tstart+max_flight_time
+
+            vel_enu0 = vel_gd_enu[i_flight,:].ravel()
+
+            # Add contribution from sphere ejection
+            vel_enu_ejection = self._get_ejection_vel_vector(i_flight,ejSpeed,sphAngle)
+
+            vel_enu0 = vel_enu0+vel_enu_ejection
+
+            tmpsphere = Spheresim(
+                alt_km0,
+                gdlat0, glon0,
+                vel_enu0, self.t0,
+                timestep=self.tstep,
+                tstart=tstart,
+                tend=tend,
+                spheremass=sphM,
+                sphereradius=sphRadius,
+                get_debug_vars=True,
+                # use_neutralwindfunc=use_neutralwindfunc,
+                neutralwindf_parmdict=neutralwindf_parmdict,
+            )
+
+            self.spheres.append(tmpsphere)
+
+    def run(self,print_input_summary=True):
+
+        print(f"Running simulation for {self.nSpheres} spheres ...")
+        for i in range(self.nSpheres):
+            sph = self.spheres[i]
+
+            if print_input_summary:
+                parm = sph.initparms
+                startdt = parm['date']+timedelta(seconds=parm['tstart'])
+                maxdt = parm['date']+timedelta(seconds=parm['tend'])
+
+                startdtstr,maxdtstr = map(lambda x: x.strftime("%Y-%m-%d %H:%M:%S"), (startdt,maxdt))
+                print(f"Sphere #{i}")
+                print("tstart, tmax            : {:20s}, {:20s}".format(startdtstr,maxdtstr))
+                print("Initial alt, gdlat, glon: {:6.2f} {:6.2f} {:6.2f}".format(parm['alt_km'],
+                                                                                 parm['gdlat'],
+                                                                                 parm['glon']))
+                print("Initial velocity (ENU)  : {:6.2f} {:6.2f} {:6.2f}".format(*parm['vel_enu']))
+
+            sph.solve()
+
+    def print_sphere_ic_summary(self):
+        """
+        Print summary of initial conditions for each sphere
+        """
+        for i in range(self.nSpheres):
+
+            sph = self.spheres[i]
+
+            print("##########################")
+            print(f"Sphere #{i}")
+            sph.print_ic_summary()
+            print("")
+
+    def _get_ejection_vel_vector(self,i_flight,speed,payload_angle):
+
+        if self.have_payload_enu_vectors:
+
+            y = self.payloadvectors_enu['y'][i_flight,:]
+            z = self.payloadvectors_enu['z'][i_flight,:]
+            arad = np.deg2rad(payload_angle)
+
+            return speed*(y*np.cos(arad)+z*np.sin(arad))
+
+        else:
+            return np.array([0,0,0])
+
+    def get_trajectory_geod(self):
+        tr = self.trajectory
+        return tr['alt_km'].values,tr['gdlat'].values,tr['glon'].values
+
+    def get_payloadframe_vectors(self):
+        """
+        payload frame basis vectors in terms of ENU basis vectors are assumed to be columns of the DCM matrix
+        """
+
+        if self.DCM is None:
+            print("No DCM was provided! Can't return payload frame vectors")
+
+            return np.nan,np.nan,np.nan
+
+        DCM = self.DCM
+
+        xaxis = np.vstack([DCM[:,0,0],DCM[:,1,0],DCM[:,2,0]]).T
+        yaxis = np.vstack([DCM[:,0,1],DCM[:,1,1],DCM[:,2,1]]).T
+        zaxis = np.vstack([DCM[:,0,2],DCM[:,1,2],DCM[:,2,2]]).T
+
+        xaxis = xaxis/np.sqrt(np.sum(xaxis**2,axis=1))[:,np.newaxis]
+        yaxis = yaxis/np.sqrt(np.sum(yaxis**2,axis=1))[:,np.newaxis]
+        zaxis = zaxis/np.sqrt(np.sum(zaxis**2,axis=1))[:,np.newaxis]
+
+        self.have_payload_enu_vectors = True
+
+        self.payloadvectors_enu = dict(x=xaxis,
+                                       y=yaxis,
+                                       z=zaxis)
+
+        return xaxis,yaxis,zaxis
+
+
+def calculate_sphere_temperature(T,r,t,p,rdot,tdot,pdot,v_neutr,rho_atmos,T_atmos,
+                                 sunlightparams=None):
+
+    # Implement effect of sunlight, ambient temperature, Newton cooling?? and stuff??
+    #RM1: Investigate the effects of different colors/reflectiveness in the above scenarios.
+    #RM2: The assumption below is often used.
+    T_sphere = T_atmos
+
+    return T_sphere
+
+
+def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
+                     neutralwindfunc,
+                     return_debug=False,
+                     sunlightparams=None):
+    """
+    sunlightparams anticipates that we implement the effects of sunlight on sphere temperature
+
+    """
+
+    # geocentric lat/lon
+    gclat,glon = 90-np.rad2deg(t),np.rad2deg(p)
+
+    # To geodetic
+    gdlat,h_km,_,_ = geoc2geod(90-gclat, r/1000, 0, 0) #All we need is the coordinate transformation,
+    #                                                #so set (B_t, B_r) to (0,0)
+
+    # Get atmospheric mass density and temperature
+    rho_atmos,T_atmos = atmos_model_rho_and_T(T,h_km,gdlat,glon)
+
+    ####################
+    # Gravity and buoyancy force
+    a_gravity_r = gravity_force(r,sphere)/sphere['mass']
+    a_buoyancy_r = buoyancy_force(r,rho_atmos,sphere)/sphere['mass']
+
+    ####################
+    # Drag force
+
+    # Get neutral wind
+    # v_neutr = get_neutral_wind(T,h_km,gdlat,glon)
+    v_neutr = neutralwindfunc(T,h_km,gdlat,glon)
+
+    T_sphere = calculate_sphere_temperature(T,r,t,p,rdot,tdot,pdot,v_neutr,rho_atmos,T_atmos,
+                                      sunlightparams=sunlightparams)
+
+    a_drag_vec = calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,
+                                            rho_atmos,T_atmos,T_sphere,v_neutr,sphere)
+
+    if return_debug:
+        return a_gravity_r,a_buoyancy_r,a_drag_vec,\
+           rho_atmos,T_atmos,T_sphere,v_neutr
+    else:
+        return a_gravity_r,a_buoyancy_r,a_drag_vec
+
+
+def get_rocket_velocity(ts_flight,ts_alt_km,ts_gdlat,ts_glon):
+    """
+    Given rocket trajectory, return velocity in geodetic ENU coordinates
+    """
+
+    # First convert to geocentric coords
+    theta, r0_km, _, _ = geod2geoc(ts_gdlat, ts_alt_km,
+                                   0*ts_gdlat, 0*ts_gdlat)
+
+    cost = np.cos(np.deg2rad(theta))
+    sint = np.sin(np.deg2rad(theta))
+
+    cosp = np.cos(np.deg2rad(ts_glon))
+    sinp = np.sin(np.deg2rad(ts_glon))
+
+    # Coordinates to ECEF Cartesian (divide by 1000 to get meters)
+    x, y, z = geodetic2geocentricXYZ(ts_gdlat, ts_glon, ts_alt_km,
+                                     returnR=False,
+                                     degrees=True)
+    x, y, z = x*1000, y*1000, z*1000
+
+    # Position differences in ECEF
+    dx, dy, dz, dt = map(np.diff, (x, y, z, ts_flight))
+    dx, dy, dz, dt = map(lambda x: np.insert(x,len(x),x[-1]), (dx,dy,dz,dt))
+
+    # velxyz = np.zeros((len(ts_alt_km),3))
+
+    # Velocity in ECEF coordinates
+    vx,vy,vz = dx/dt,dy/dt,dz/dt
+
+    # Transform vel to spherical coordinates
+    velr = vx*sint*cosp+vy*sint*sinp+vz*cost
+    velt = vx*cost*cosp+vy*cost*sinp-vz*sint
+    velp = -vx*sinp+vy*cosp
+
+    theta0, r0_km, vtheta0, vr0 = geod2geoc(ts_gdlat, ts_alt_km,
+                                            0*ts_gdlat, 0*ts_gdlat)
+
+    # Spherical back to geodetic
+    gdlat,h_km,vel_gd_N,vel_gd_D = geoc2geod(theta, r0_km, velt, velr)
+
+    return np.vstack([velp,vel_gd_N,-vel_gd_D]).T
