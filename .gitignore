@@ -3,6 +3,12 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+
+# Not sure why this is here
+notebooks/hailstorm/src/*.py
+notebooks/hailstorm/*
+notebooks/hailstorm
+
 # C extensions
 *.so
 
