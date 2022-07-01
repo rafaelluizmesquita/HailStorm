@@ -22,7 +22,7 @@ from .param_estimates import get_Yuan2017_rhoestimate
 from .constants import RE,Omega  # Earth radius, rate of Earth's rotation
 RE_m = RE*1000
 
-DEFAULT_TSTEP = 0.5
+DEFAULT_TSTEP = 0.2
 DO_DEBUG_PRINT = False
 
 class Spheresim(object):
@@ -402,7 +402,7 @@ class Spheresim(object):
 
         print(f"Flight time      : {tstop-parm['tstart']:10.2f} s")
         print(f"Distance traveled: {kmtraveled:10.2f} km")
-        print(f"Average speed    : {avgspeed:10.2f} km/s")
+        print(f"Average speed    : {avgspeed:10.4f} km/s")
 
     def get_geod_velocity_vec(self):
 
