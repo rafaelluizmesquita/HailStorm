@@ -23,6 +23,7 @@ from .constants import RE,Omega  # Earth radius, rate of Earth's rotation
 RE_m = RE*1000
 
 DEFAULT_TSTEP = 0.5
+DO_DEBUG_PRINT = False
 
 class Spheresim(object):
 
@@ -160,7 +161,11 @@ class Spheresim(object):
         tdotarr[0] = vt0/r0
         pdotarr[0] = vp0/r0/np.sin(t0)
 
-        kveccoeffs = np.array([1,2,2,1])
+        if DO_DEBUG_PRINT:
+            print("rarr[0],tarr[0],parr[0],rdotarr[0],tdotarr[0],pdotarr[0]:")
+            print(rarr[0],tarr[0],parr[0],rdotarr[0],tdotarr[0],pdotarr[0])
+
+        kveccoeffs = np.array([1.,2.,2.,1.])
 
         ##################################################
         # MAIN LOOP
@@ -207,7 +212,9 @@ class Spheresim(object):
             rtpargs2 = (T+htd2,
                         r+h*k1vec[0]/2,t+h*k1vec[1]/2,p+h*k1vec[2]/2,
                         rdot+h*k1vec[3]/2,tdot+h*k1vec[4]/2,pdot+h*k1vec[5]/2)
-
+            if i == 0 and DO_DEBUG_PRINT:
+                print("rtpargs2:")
+                print(rtpargs2)
             output2 = calculate_forces(*rtpargs2,parm['sphere'],
                                        get_neutral_windf,
                                        return_debug=False,
@@ -228,6 +235,9 @@ class Spheresim(object):
             rtpargs3 = (T+htd2,
                         r+h*k2vec[0]/2,t+h*k2vec[1]/2,p+h*k2vec[2]/2,
                         rdot+h*k2vec[3]/2,tdot+h*k2vec[4]/2,pdot+h*k2vec[5]/2)
+            if i == 0 and DO_DEBUG_PRINT:
+                print("rtpargs3:")
+                print(rtpargs3)
 
             output3 = calculate_forces(*rtpargs3,parm['sphere'],
                                        get_neutral_windf,
@@ -250,6 +260,9 @@ class Spheresim(object):
                         r+h*k3vec[0],t+h*k3vec[1],p+h*k3vec[2],
                         rdot+h*k3vec[3],tdot+h*k3vec[4],pdot+h*k3vec[5])
 
+            if i == 0 and DO_DEBUG_PRINT:
+                print("rtpargs4:")
+                print(rtpargs4)
             output4 = calculate_forces(*rtpargs4,parm['sphere'],
                                        get_neutral_windf,
                                        return_debug=False,
@@ -270,7 +283,12 @@ class Spheresim(object):
             # Assemble 'em
             y = np.array([r,t,p,rdot,tdot,pdot])
             kvecs = np.vstack([k1vec,k2vec,k3vec,k4vec])
-            rarr[i+1],tarr[i+1],parr[i+1],rdotarr[i+1],tdotarr[i+1],pdotarr[i+1] = y+np.sum(kvecs.T*kveccoeffs,axis=1)/6
+            rarr[i+1],tarr[i+1],parr[i+1],rdotarr[i+1],tdotarr[i+1],pdotarr[i+1] = y+np.sum(kvecs.T*kveccoeffs,axis=1)/6.*h
+
+            if i == 0 and DO_DEBUG_PRINT:
+                print(f"rarr[{i+1}],tarr[{i+1}],parr[{i+1}],rdotarr[{i+1}],tdotarr[{i+1}],pdotarr[{i+1}]:")
+                print(rarr[i+1],tarr[i+1],parr[i+1],rdotarr[i+1],tdotarr[i+1],pdotarr[i+1])
+                breakpoint()
 
             if rarr[i+1] <= (RE_m+min_gcaltitude_m):
                 # print(f"Crashed into earth {dtsec-DeltaTs[0]:10.2f} s after ejection!")
