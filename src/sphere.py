@@ -53,7 +53,7 @@ class Spheresim(object):
         spheremass    : Sphere mass                 [kg]
         sphereradius  : Sphere radius               [m]
 
-        min_gcaltitude_km : Altitude (actually height above assumed spherical Earth) at which to stop simulation 
+        min_gcaltitude_km : Altitude (actually height above assumed spherical Earth) at which to stop simulation
 
         """
 
@@ -104,7 +104,7 @@ class Spheresim(object):
                               get_debug_vars=get_debug_vars)
 
     def solve(self):
-        
+
         print("Spheresim.solve() is deprecated! Use Spheresim.run() instead")
         self.run()
 
@@ -414,7 +414,7 @@ class Spheresim(object):
         """
         Get the velocity of the sphere in the reference frame of the neutral wind
         """
-        
+
         return np.vstack([self.result['velE'].values-self.result['Uwind'].values,
                           self.result['velN'].values-self.result['Vwind'].values,
                           self.result['velU'].values-self.result['Wwind'].values]).T
@@ -431,12 +431,12 @@ class Spheresim(object):
         """
 
         rho_atmos = self.result['rho'].values
-        
+
         speedrel = vecmag(self.get_geod_relative_velocity_vec())
         sphere = self.initparms['sphere']
         T_atmos = self.result['T_atmos'].values
         T_sphere = self.result['T_sphere'].values
-        
+
         ReyN = Reynolds(rho_atmos,speedrel,sphere['d'],T_atmos)
         Ma = Mach(speedrel,T_atmos)
 
@@ -465,15 +465,15 @@ class Spheresim(object):
         CD = self.get_dragcoeff()
         V = vecmag(self.get_geod_relative_velocity_vec())
         vz = self.result['velU'].values
-    
+
         return get_Yuan2017_rhoestimate(m,a_dz,A,CD,V,vz)
-    
+
     def get_gd_coords(self):
 
         gdlat = self.result['gdlat'].values
         glon = self.result['glon'].values
         h_km = self.result['h_km'].values
-        
+
         return h_km,gdlat,glon
 
     def get_gc_coords(self):
@@ -481,12 +481,12 @@ class Spheresim(object):
         gdlat = self.result['gdlat'].values
         glon = self.result['glon'].values
         h_km = self.result['h_km'].values
-        
+
         theta, r0_km, _, _ = geod2geoc(gdlat, h_km,
                                        0*gdlat, 0*gdlat)
 
         return r0_km*1000,90.-theta,glon
-        
+
     def get_results_as_function_of_altitude(self):
         """
         # Make functions that let us plot various quantities as functions of altitude
@@ -497,8 +497,9 @@ class Spheresim(object):
         if self.result is None:
             print("Simulation results not yet available! Execute Spheresim.run() first")
             return dict()
-        
+
         df = self.result
+
         assert len(np.where(np.diff(df['h_km']) > 0)[0]) == 0,"Altitude is not monotonic! Can't make dictionary of interpolation functions ..."
 
         from scipy.interpolate import interp1d
@@ -520,13 +521,13 @@ class Spheresim(object):
         return interpfuncs
 
     def get_displacement_vector_ECEF_between_altitudes(self,alts):
-        
+
         altfuncs = self.get_results_as_function_of_altitude()
 
         x,y,z = altfuncs['xecef'](alts),altfuncs['yecef'](alts),altfuncs['zecef'](alts)
         gdlat = altfuncs['gdlat'](alts)
         glon = altfuncs['glon'](alts)
-        
+
         dx,dy,dz = np.diff(x),np.diff(y),np.diff(z)
         ds = np.sqrt(dx**2+dy**2+dz**2)
         displacementvecECEF = np.vstack([dx,dy,dz])
@@ -545,7 +546,7 @@ class Spheresim(object):
         ECEFtoENU = ECEFtoENUMatrix(glon, gclat)
         displacementvecENU = []
         displacementvecENU = np.vstack([ECEFtoENU[:,:,i]@displacementvecECEF[:,i].flatten() for i in range(len(alts)-1)])
-                
+
         return displacementvecENU
 
     def print_ic_summary(self):
@@ -720,7 +721,7 @@ class Spherecluster(object):
 
         else:
             return np.array([0,0,0])
-            
+
     def get_trajectory_geod(self):
         tr = self.trajectory
         return tr['alt_km'].values,tr['gdlat'].values,tr['glon'].values
