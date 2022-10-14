@@ -79,7 +79,7 @@ class Spheresim(object):
             self._neutralwindf = use_neutralwindfunc
         elif (use_neutralwindfunc == 'get_neutral_wind') or (use_neutralwindfunc is None):
             print("Using HWM + Rafael's mods for neutral wind")
-            self.neutralwindf = get_neutral_wind
+            self._neutralwindf = get_neutral_wind
         # if (use_neutralwindfunc == 'get_neutral_wind_purehwm') and havepurehwmfunc:
         #     print("Using pure HWM for neutral wind!")
         #     self._neutralwindf = get_neutral_wind_purehwm
@@ -166,6 +166,8 @@ class Spheresim(object):
             print(rarr[0],tarr[0],parr[0],rdotarr[0],tdotarr[0],pdotarr[0])
 
         kveccoeffs = np.array([1.,2.,2.,1.])
+
+        # breakpoint()
 
         ##################################################
         # MAIN LOOP
@@ -477,6 +479,9 @@ class Spheresim(object):
         return h_km,gdlat,glon
 
     def get_gc_coords(self):
+        """
+        Returns r,gclat,glon
+        """
 
         gdlat = self.result['gdlat'].values
         glon = self.result['glon'].values
@@ -548,6 +553,7 @@ class Spheresim(object):
         displacementvecENU = np.vstack([ECEFtoENU[:,:,i]@displacementvecECEF[:,i].flatten() for i in range(len(alts)-1)])
 
         return displacementvecENU
+
 
     def print_ic_summary(self):
         parm = self.initparms
@@ -852,3 +858,5 @@ def get_rocket_velocity(ts_flight,ts_alt_km,ts_gdlat,ts_glon):
     gdlat,h_km,vel_gd_N,vel_gd_D = geoc2geod(theta, r0_km, velt, velr)
 
     return np.vstack([velp,vel_gd_N,-vel_gd_D]).T
+
+
