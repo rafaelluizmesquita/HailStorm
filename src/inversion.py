@@ -204,15 +204,17 @@ def get_full_target_function(spheres,ks,t_is):
     assert len(spheres) == len(ks) == len(t_is),"Must have equal numbers of spheres, weights, timestamps!"
     assert np.isclose(1.,np.sum(ks)),"Sum of k values must be 1!"
 
-    def targfunc(rho,wU,spheres=spheres,ks=ks):
-        N = len(spheres)
+    targfuncs = [get_sphere_target_function(spheres[i],t_is[i]) for i in range(len(spheres))]
+
+    def targfunc(rho,wU,targfuncs=targfuncs,ks=ks):
+        N = len(targfuncs)
         summen = 0.
         for i in range(N):
-            sphere = spheres[i]
+            # sphere = spheres[i]
             k = ks[i]
             t_i = t_is[i]
             # summen += k * sphere.get_target_function(t_i)(rho,wU)
-            summen += k* get_sphere_target_function(sphere,t_i)(rho,wU)
+            summen += k* targfuncs[i](rho,wU)
             
         return summen
 
