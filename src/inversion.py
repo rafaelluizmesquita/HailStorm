@@ -95,7 +95,7 @@ def get_sphere_target_vector(sphObj,t_i):
                    rhatENU=rhatENU)
 
         return  Aeval / Auval
-                  
+
     def RN(rho,dfslice=dfslice,r=r,sphere=sphObj.initparms['sphere'],rhatENU=rhatENU):
         Anval = An(rho,
                   dfslice=dfslice,r=r,
@@ -121,7 +121,7 @@ def get_sphere_target_vector(sphObj,t_i):
                    r=r,
                    sphere=sphere,
                    rhatENU=rhatENU)
-        
+
         vU = dfslice['velU']
 
         vrE = REval*(vU-wU)
@@ -145,7 +145,7 @@ def get_sphere_target_vector(sphObj,t_i):
                        T=dfslice['T_atmos'],
                        TW=dfslice['T_sphere'])
 
-    
+
         return sphere['A'] * Cd * speedrel / 2 / sphere['mass']
 
 
@@ -206,7 +206,8 @@ def get_full_target_function(spheres,ks,t_is):
 
     targfuncs = [get_sphere_target_function(spheres[i],t_is[i]) for i in range(len(spheres))]
 
-    def targfunc(rho,wU,targfuncs=targfuncs,ks=ks):
+    def targfunc(rhowU,targfuncs=targfuncs,ks=ks):
+        rho,wU = rhowU
         N = len(targfuncs)
         summen = 0.
         for i in range(N):
@@ -215,8 +216,7 @@ def get_full_target_function(spheres,ks,t_is):
             t_i = t_is[i]
             # summen += k * sphere.get_target_function(t_i)(rho,wU)
             summen += k* targfuncs[i](rho,wU)
-            
+
         return summen
 
     return targfunc
-
