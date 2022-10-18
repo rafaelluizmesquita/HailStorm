@@ -82,7 +82,7 @@ def get_sphere_target_vector(sphObj,t_i):
         return accel_bd_U_num - buoyancy_force(r,rho,sphere)*rhatENU[2]  # Subtract only upward component of buoyancy
 
     ##############################
-    # Define R functions, which are functions of  for getting relative velocity
+    # Define R functions, which are functions for getting relative velocity
     # For example, the relative eastward velocity (vE-wE) = RE * (vU-wU)
     def RE(rho,dfslice=dfslice,r=r,sphere=sphObj.initparms['sphere'],rhatENU=rhatENU):
         Aeval = Ae(rho,
@@ -211,7 +211,8 @@ def get_full_target_function(spheres,ks,t_is):
             sphere = spheres[i]
             k = ks[i]
             t_i = t_is[i]
-            summen += k * sphere.get_target_function(t_i)(rho,wU)
+            # summen += k * sphere.get_target_function(t_i)(rho,wU)
+            summen += k* get_sphere_target_function(sphere,t_i)(rho,wU)
             
         return summen
 
