@@ -1,7 +1,146 @@
+"""Some functions for creating target vectors and target functions that can be minimized to
+get an estimate of vertical wind speed, à la Equation (7) in Wu et al (2020).
+
+If you want to see these functions in action, refer to 
+
+scripts_examples/test_J_target_function.py
+scripts_examples/test_full_J_target_function.py
+
+or to
+
+notebooks/optimization.ipynb
+
+S. M. Hatch and R. L. Mesquita
+October 2022
+
+REFERENCE
+==========
+Wu, Y. et al. (2020) ‘A Simulation Experiment to Retrieve the Atmospheric Density
+and Three-Dimensional Wind Field by Double Falling Spheres’, Atmosphere, 11(12),
+p. 1312. doi: 10.3390/atmos11121312.
+"""
+
 import numpy as np
+
 from .gravity_buoyancy import gravity_force,buoyancy_force
-from .drag import calculate_dragaccel_vector,Reynolds,Mach,DragCoeff
-from .geodesy import geoc2geod,geod2geoc,geodetic2geocentricXYZ,ECEFtoENUMatrix,geodetic2geocentriclat
+from .drag import Reynolds,Mach,DragCoeff
+
+
+def get_full_target_function(spheres,ks,t_is,
+                             use_log10_rho=False):
+    """Create your very own version of Equation (7) in Wu et al (2020):
+
+    J = J(rho, wU) = SUM_{i=1}^N (k_i J_i(rho, wU) / J_i(0, wU) ),
+
+    where rho is atmospheric density [kg/m^3], wU is the upward component of
+    the neutral wind [m/s], and SUM_{i=1}^N (k_i) = 1.
+
+    The original Wu et al (2020) function uses two spheres, and ks = [k,1-k].
+
+
+    Input
+    ========
+
+    spheres  : list of Spheresim objects containing member .result that is a
+               pandas DataFrame
+
+    ks       : List of weights with same length as "spheres" list. When the target
+               function is created, each sphere is assigned a "k" weight.
+
+    t_is     : List of indices, one for each Spheresim object in "spheres" list,
+               used to grab data from each Spheresim object's member "result".
+               (For example, the slice of data grabbed from the ith Spheresim 
+                object's result member is spheres[i].result[t_is[i]])
+
+
+    Keywords
+    ========
+    
+    use_log10_rho : If True, the outputted target function depends on 
+                    (log10(rho), wU) instead of (rho, wU).
+                    When use_log10_rho == True, the target function varies 
+                    linearly with both input arguments, instead of varying
+                    logarithmically with rho and linearly with wU.
+
+    Output
+    ========
+    targetfunc : A function that takes a single tuple consisting of two parameters, 
+               rho and wU (or log10(rho) and wU, if use_log10_rho == True),
+               as its argument. Minimizing targetfunc yields an estimate of rho and
+               wU.
+
+    """
+
+    assert len(spheres) == len(ks) == len(t_is),"Must have equal numbers of spheres, weights, timestamps!"
+    assert np.isclose(1.,np.sum(ks)),"Sum of k values must be 1!"
+
+    assert all([sph.result is not None for sph in spheres]),"To create target function, all Spheresim objects must have already been run! (i.e., Spheresim.run() )"
+
+    targetfuncs = [get_sphere_target_function(spheres[i],t_is[i]) for i in range(len(spheres))]
+
+    if use_log10_rho:
+        def targetfunc(log10rhowU,targetfuncs=targetfuncs,ks=ks):
+            """
+            J = J(log10(rho), wU)
+            """
+            log10rho,wU = log10rhowU
+            N = len(targetfuncs)
+            summen = 0.
+            for i in range(N):
+                # sphere = spheres[i]
+                k = ks[i]
+                t_i = t_is[i]
+                # summen += k * sphere.get_target_function(t_i)(rho,wU)
+                summen += k* targetfuncs[i](10**log10rho,wU)
+    
+            return summen
+    else:
+        def targetfunc(rhowU,targetfuncs=targetfuncs,ks=ks):
+            """
+            J = J(rho, wU)
+            """
+            rho,wU = rhowU
+            N = len(targetfuncs)
+            summen = 0.
+            for i in range(N):
+                # sphere = spheres[i]
+                k = ks[i]
+                t_i = t_is[i]
+                # summen += k * sphere.get_target_function(t_i)(rho,wU)
+                summen += k* targetfuncs[i](rho,wU)
+    
+            return summen
+    
+
+    return targetfunc
+
+
+def get_sphere_target_function(sphObj,t_i):
+    """Get the ith of N terms of target function
+
+    J = J(rho, wU) = SUM_{i=1}^N (k_i J_i(rho, wU) / J_i(0, wU) ),
+
+    where SUM_{i=1}^N (k_i) = 1.
+
+    Inspired by Equation (7) of Wu et al (2020), for which N = 2, k_1 = k, k_2 = 1-k.
+
+    By minimizing the function J one obtains an estimate of atmospheric mass density
+    rho (in kg/m^3) and upward velocity wU (in m/s).
+
+    To make the full target function J, you need to run something like the following:
+
+    J = hailstorm.src.make_target_function(spheres,ks,t_is)
+
+    """
+
+    Jvecfunc = get_sphere_target_vector(sphObj,t_i)
+
+    J0mag = np.linalg.norm(Jvecfunc(0,0))
+
+    def Jfunc(rho,wU,J0mag=J0mag):
+        return np.linalg.norm(Jvecfunc(rho,wU)/J0mag)
+
+    return Jfunc
 
 
 def get_sphere_target_vector(sphObj,t_i):
@@ -14,11 +153,6 @@ def get_sphere_target_vector(sphObj,t_i):
     J = hailstorm.src.get_full_target_function(spheres,ks,t_is)
 
 
-    REFERENCE
-    ==========
-    Wu, Y. et al. (2020) ‘A Simulation Experiment to Retrieve the Atmospheric Density
-    and Three-Dimensional Wind Field by Double Falling Spheres’, Atmosphere, 11(12),
-    p. 1312. doi: 10.3390/atmos11121312.
 
     """
 
@@ -164,59 +298,3 @@ def get_sphere_target_vector(sphObj,t_i):
     return Jvecfunc
 
 
-def get_sphere_target_function(sphObj,t_i):
-    """Get ith of N components of target function
-
-    J = J(rho, wU) = SUM_{i=1}^N (k_i J_i(rho, wU) / J_i(0, wU) ),
-
-    where SUM_{i=1}^N (k_i) = 1.
-
-    Inspired by Equation (7) of Wu et al (2020), for which N = 2, k_1 = k, k_2 = 1-k.
-
-    By minimizing the function J one obtains an estimate of atmospheric mass density
-    rho (in kg/m^3) and upward velocity wU (in m/s).
-
-    To make the full target function J, you need to run something like the following:
-
-    J = hailstorm.src.make_target_function(spheres,ks,t_is)
-
-
-    REFERENCE
-    ==========
-    Wu, Y. et al. (2020) ‘A Simulation Experiment to Retrieve the Atmospheric Density
-    and Three-Dimensional Wind Field by Double Falling Spheres’, Atmosphere, 11(12),
-    p. 1312. doi: 10.3390/atmos11121312.
-
-    """
-
-    Jvecfunc = get_sphere_target_vector(sphObj,t_i)
-
-    J0mag = np.linalg.norm(Jvecfunc(0,0))
-
-    def targfunc(rho,wU,J0mag=J0mag):
-        return np.linalg.norm(Jvecfunc(rho,wU)/J0mag)
-
-    return targfunc
-
-
-def get_full_target_function(spheres,ks,t_is):
-
-    assert len(spheres) == len(ks) == len(t_is),"Must have equal numbers of spheres, weights, timestamps!"
-    assert np.isclose(1.,np.sum(ks)),"Sum of k values must be 1!"
-
-    targfuncs = [get_sphere_target_function(spheres[i],t_is[i]) for i in range(len(spheres))]
-
-    def targfunc(rhowU,targfuncs=targfuncs,ks=ks):
-        rho,wU = rhowU
-        N = len(targfuncs)
-        summen = 0.
-        for i in range(N):
-            # sphere = spheres[i]
-            k = ks[i]
-            t_i = t_is[i]
-            # summen += k * sphere.get_target_function(t_i)(rho,wU)
-            summen += k* targfuncs[i](rho,wU)
-
-        return summen
-
-    return targfunc
