@@ -232,10 +232,12 @@ JJJ = JJJ.reshape(X.shape)
 import matplotlib.colors as colors
 fig,ax = plt.subplots(1,1,figsize=(9,5))
 Jplot = ax.pcolormesh(X,Y,JJJ, norm=colors.LogNorm(vmin=JJJ.min(), vmax=JJJ.max()))
-fig.colorbar(Jplot, ax=ax, extend='max')
+cb = fig.colorbar(Jplot, ax=ax, extend='max')
 # ax.set_yscale('log')
 #         ax.set_ylim(1e-7,1e-6)
 ax.grid()
 
 
-
+ax.set_ylabel("Vertical wind [m/s]")
+ax.set_xlabel(r"Log$_{10}\left(\rho\right)$ [kg/m$^3$]")
+cb.set_label(r"$J(\mathrm{log}_{10}(\rho), w_U)$")
