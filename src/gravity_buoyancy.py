@@ -41,5 +41,5 @@ def buoyancy_force(r,rho_atmos,sphere):
                   sphere['V']    : Sphere volume          [m^3]
     """
 
-    # First term is buoyancy, which pushes sphere UP and out of atmosphere, and second is gravity, which pulls sphere DOWN
+    # NOTE: g0 is POSITIVE, so this force is POSITIVE in the radial (outward) direction
     return g0 * (RE_m/r)**2 * rho_atmos*sphere['V']

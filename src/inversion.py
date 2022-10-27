@@ -192,9 +192,10 @@ def get_sphere_target_vector(sphObj,t_i):
     accel_bd_vec = np.array([accel_bd_E,accel_bd_N,accel_bd_U])
 
     # Get "b" vector (vector of coefficients for buoyancy force)
-    bE = V*dfslice['accel_gravityE']/m
-    bN = V*dfslice['accel_gravityN']/m
-    bU = V*dfslice['accel_gravityU']/m
+    # NEGATIVE sign because buoyancy for should point the OPPOSITE direction
+    bE = -V*dfslice['accel_gravityE']/m
+    bN = -V*dfslice['accel_gravityN']/m
+    bU = -V*dfslice['accel_gravityU']/m
 
     bvec = np.array([bE,bN,bU])
 
@@ -291,7 +292,15 @@ def get_sphere_target_vector(sphObj,t_i):
 
         vrel = velrel(rho,wU,dfslice=dfslice,r=r,sphere=sphere,rhatENU=rhatENU)
 
-        J = accel_bd_vec+rho*bvec+rho*l*vrel
+        #  If it is true that only four forces act on our sphere—gravity, buoyancy, coriolis, drag—
+        #  then J = 0. 
+        # Here we take 
+        # J = accel_db_vec (= total accel - gravity - coriolis accel) - (trial buoyancy accel) - (trial drag accel)
+        #     
+        # Why these choices for signs:
+        # MINUS rho*bvec because we subtact buoyancy accel = rho*bvec, and bvec points in direction OPPOSITE gravity (as buoyancy force should)
+        # PLUS rho*l*vrel because (drag accel) = - rho * l * vrel, so -(drag accel) = rho * l * vrel
+        J = accel_bd_vec-rho*bvec+rho*l*vrel
 
         return J
 
