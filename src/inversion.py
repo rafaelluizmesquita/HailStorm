@@ -1,7 +1,7 @@
 """Some functions for creating target vectors and target functions that can be minimized to
 get an estimate of vertical wind speed, à la Equation (7) in Wu et al (2020).
 
-If you want to see these functions in action, refer to 
+If you want to see these functions in action, refer to
 
 scripts_examples/test_J_target_function.py
 scripts_examples/test_full_J_target_function.py
@@ -26,7 +26,7 @@ from .gravity_buoyancy import gravity_force,buoyancy_force
 from .drag import Reynolds,Mach,DragCoeff
 
 
-def get_full_target_function(spheres,ks,t_is,
+def get_full_target_function(spheres,ks,t_is,retrieve_wU = False,
                              use_log10_rho=False):
     """Create your very own version of Equation (7) in Wu et al (2020):
 
@@ -49,22 +49,22 @@ def get_full_target_function(spheres,ks,t_is,
 
     t_is     : List of indices, one for each Spheresim object in "spheres" list,
                used to grab data from each Spheresim object's member "result".
-               (For example, the slice of data grabbed from the ith Spheresim 
+               (For example, the slice of data grabbed from the ith Spheresim
                 object's result member is spheres[i].result[t_is[i]])
 
 
     Keywords
     ========
-    
-    use_log10_rho : If True, the outputted target function depends on 
+
+    use_log10_rho : If True, the outputted target function depends on
                     (log10(rho), wU) instead of (rho, wU).
-                    When use_log10_rho == True, the target function varies 
+                    When use_log10_rho == True, the target function varies
                     linearly with both input arguments, instead of varying
                     logarithmically with rho and linearly with wU.
 
     Output
     ========
-    targetfunc : A function that takes a single tuple consisting of two parameters, 
+    targetfunc : A function that takes a single tuple consisting of two parameters,
                rho and wU (or log10(rho) and wU, if use_log10_rho == True),
                as its argument. Minimizing targetfunc yields an estimate of rho and
                wU.
@@ -77,40 +77,72 @@ def get_full_target_function(spheres,ks,t_is,
     assert all([sph.result is not None for sph in spheres]),"To create target function, all Spheresim objects must have already been run! (i.e., Spheresim.run() )"
 
     targetfuncs = [get_sphere_target_function(spheres[i],t_is[i]) for i in range(len(spheres))]
+    if retrieve_wU:
+        if use_log10_rho:
+            def targetfunc(log10rhowU,targetfuncs=targetfuncs,ks=ks):
+                """
+                J = J(log10(rho), wU)
+                """
+                log10rho,wU = log10rhowU
+                N = len(targetfuncs)
+                summen = 0.
+                for i in range(N):
+                    # sphere = spheres[i]
+                    k = ks[i]
+                    t_i = t_is[i]
+                    # summen += k * sphere.get_target_function(t_i)(rho,wU)
+                    summen += k* targetfuncs[i](10**log10rho,wU)
 
-    if use_log10_rho:
-        def targetfunc(log10rhowU,targetfuncs=targetfuncs,ks=ks):
-            """
-            J = J(log10(rho), wU)
-            """
-            log10rho,wU = log10rhowU
-            N = len(targetfuncs)
-            summen = 0.
-            for i in range(N):
-                # sphere = spheres[i]
-                k = ks[i]
-                t_i = t_is[i]
-                # summen += k * sphere.get_target_function(t_i)(rho,wU)
-                summen += k* targetfuncs[i](10**log10rho,wU)
-    
-            return summen
+                return summen
+        else:
+            def targetfunc(rhowU,targetfuncs=targetfuncs,ks=ks):
+                """
+                J = J(rho, wU)
+                """
+                rho,wU = rhowU
+                N = len(targetfuncs)
+                summen = 0.
+                for i in range(N):
+                    # sphere = spheres[i]
+                    k = ks[i]
+                    t_i = t_is[i]
+                    # summen += k * sphere.get_target_function(t_i)(rho,wU)
+                    summen += k* targetfuncs[i](rho,wU)
+
+                return summen
     else:
-        def targetfunc(rhowU,targetfuncs=targetfuncs,ks=ks):
-            """
-            J = J(rho, wU)
-            """
-            rho,wU = rhowU
-            N = len(targetfuncs)
-            summen = 0.
-            for i in range(N):
-                # sphere = spheres[i]
-                k = ks[i]
-                t_i = t_is[i]
-                # summen += k * sphere.get_target_function(t_i)(rho,wU)
-                summen += k* targetfuncs[i](rho,wU)
-    
-            return summen
-    
+        if use_log10_rho:
+            def targetfunc(log10rho,wU,targetfuncs=targetfuncs,ks=ks):
+                """
+                J = J(log10(rho), wU)
+                """
+                # log10rho,wU = log10rhowU
+                N = len(targetfuncs)
+                summen = 0.
+                for i in range(N):
+                    # sphere = spheres[i]
+                    k = ks[i]
+                    t_i = t_is[i]
+                    # summen += k * sphere.get_target_function(t_i)(rho,wU)
+                    summen += k* targetfuncs[i](10**log10rho,wU)
+
+                return summen
+        else:
+            def targetfunc(rho,wU,targetfuncs=targetfuncs,ks=ks):
+                """
+                J = J(rho, wU)
+                """
+                # rho,wU = rhowU
+                N = len(targetfuncs)
+                summen = 0.
+                for i in range(N):
+                    # sphere = spheres[i]
+                    k = ks[i]
+                    t_i = t_is[i]
+                    # summen += k * sphere.get_target_function(t_i)(rho,wU)
+                    summen += k* targetfuncs[i](rho,wU)
+
+                return summen
 
     return targetfunc
 
@@ -296,5 +328,3 @@ def get_sphere_target_vector(sphObj,t_i):
         return J
 
     return Jvecfunc
-
-

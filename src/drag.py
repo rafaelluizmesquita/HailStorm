@@ -1,6 +1,6 @@
 import numpy as np
-from .constants import Rgas, MMMass
-from .vectors import calc_velocity_vec,vecmag
+from constants import Rgas, MMMass
+from vectors import calc_velocity_vec,vecmag
 SMALL = 1e-13
 from scipy.interpolate import interp1d
 

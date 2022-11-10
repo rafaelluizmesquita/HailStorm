@@ -6,7 +6,7 @@ from .geodesy import geod2geoc
 try:
     import pyglow
 
-    def get_neutral_wind(T,h_km,gdlat,glon,scalingU = 2.05,scalingV = 1.25, scalingW = 0.005, k = 0.1):
+    def get_neutral_wind(T,h_km,gdlat,glon,scalingU = 2.05,scalingV = 1.25, scalingW = 0.05, k = 0.05):
         """
         This function generates a 1x3 wind vector, fetched from HWM/Pyglow:
         - Inputs:
@@ -23,7 +23,7 @@ try:
 
         - Ouputs:
             - v_neutr: Neutral wind vector (in (radius,theta,phi) coordinates, NOT geocentric or geodetic!!!)
-        
+
 
         # The U,V,W components referenced below are
             - u: zonal winds
@@ -48,6 +48,9 @@ try:
 
         return v_neutr
 
+    def use_constantwinds(T,h_km,gdlat,glon):
+        v_neutr = [-40,25,-15]
+        return v_neutr
 
     # def get_neutral_wind_purehwm(T,h_km,gdlat,glon,scalingU = 1,scalingV = 1, scalingW = 1, k = 0.0):
     #     """
@@ -66,7 +69,7 @@ try:
 
     #     - Ouputs:
     #         - v_neutr: Neutral wind vector (in (radius,theta,phi) coordinates, NOT geocentric or geodetic!!!)
-        
+
 
     #     # The U,V,W components referenced below are
     #         - u: zonal winds
@@ -112,20 +115,20 @@ try:
         return [pt.rho*1e3,pt.Tn_msis] #g/cm3 and K, 1e3 to transform into kg/m3
 
     atmos_model_rho_and_T = msis_atmos_massdens_and_temperature_modelPYGLOW
-    
+
 except:
 
     try:
         print("Couldn't import pyglow module! Trying msis2 ...")
-        
+
         import msis2
-        
+
         def msis_atmos_massdens_and_temperature_model(T,h_km,gdlat,glon):
             msisout = msis2.run(T,h_km,gdlat,glon) #geodetic latitude, longitude [deg]
             # msisout['Total']  # 'Total' is 'Total mass density (g/cm3)' from msis_gtd8d.F90)
             rho_atmos = msisout['Total'].values.flatten()[0] / 1000 * 1e6  # Total mass density in kg/m^3
             T_atmos = msisout['Tn'].values.flatten()[0]
-        
+
             return rho_atmos,T_atmos
         atmos_model_rho_and_T = msis_atmos_massdens_and_temperature_model
 

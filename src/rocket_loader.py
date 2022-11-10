@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 from datetime import datetime,timedelta
-import os 
+import os
 from .geodesy import geodetic2geocentricXYZ,ECEFtoENUMatrix
 
 def load_attitude_data(tlaunch=datetime(2016, 12, 25, 17, 10, 0)):
@@ -64,6 +64,7 @@ def rocketTrajSim(maxalt = 200, plots = False):
 
     x = np.arange(np.min(pokerlat),np.max(landinglat)+1e-5,1e-4)
     if plots:
+        import matplotlib.pyplot as plt
         plt.plot(x,np.polyval(lataltc,x))
         plt.show()
         plt.plot(x,np.polyval(latlonc,x))
@@ -145,10 +146,8 @@ def get_ram_unitvec_ENU(lats,lons,alts):
     # ds = np.sqrt(dx**2+dy**2+dz**2)
     ramvecECEF = np.vstack([dx,dy,dz])
     ramvecECEF = ramvecECEF/np.sqrt(np.sum(ramvecECEF**2,axis=0))
-    
+
     ECEFtoENU = ECEFtoENUMatrix(lons, lats)
     ramvecENU = []
     ramvecENU = np.vstack([ECEFtoENU[:,:,i]@ramvecECEF[:,i].flatten() for i in range(len(lons)-1)])
     return ramvecENU
-
-

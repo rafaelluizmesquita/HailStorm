@@ -4,7 +4,7 @@ import pandas as pd
 
 from .gravity_buoyancy import gravity_force,buoyancy_force
 from .drag import calculate_dragaccel_vector,Reynolds,Mach,DragCoeff
-from .atmosphere import atmos_model_rho_and_T,get_neutral_wind
+from .atmosphere import atmos_model_rho_and_T,get_neutral_wind, use_constantwinds
 
 havepurehwmfunc = False
 try:
@@ -54,7 +54,6 @@ class Spheresim(object):
         sphereradius  : Sphere radius               [m]
 
         min_gcaltitude_km : Altitude (actually height above assumed spherical Earth) at which to stop simulation
-
         """
 
         # gdlat, height, X, Z = geoc2geod(theta, r, B_th, B_r)
@@ -77,6 +76,8 @@ class Spheresim(object):
         if callable(use_neutralwindfunc):
             print("Using custom neutral wind function ...")
             self._neutralwindf = use_neutralwindfunc
+        elif (use_neutralwindfunc == 'constant_winds'):
+            self._neutralwindf = use_constantwinds
         elif (use_neutralwindfunc == 'get_neutral_wind') or (use_neutralwindfunc is None):
             print("Using HWM + Rafael's mods for neutral wind")
             self._neutralwindf = get_neutral_wind
@@ -801,6 +802,7 @@ def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
 
     # Get neutral wind
     # v_neutr = get_neutral_wind(T,h_km,gdlat,glon)
+    # v_neutr = neutralwindfunc(T,h_km,gdlat,glon)
     v_neutr = neutralwindfunc(T,h_km,gdlat,glon)
 
     T_sphere = calculate_sphere_temperature(T,r,t,p,rdot,tdot,pdot,v_neutr,rho_atmos,T_atmos,
@@ -858,5 +860,3 @@ def get_rocket_velocity(ts_flight,ts_alt_km,ts_gdlat,ts_glon):
     gdlat,h_km,vel_gd_N,vel_gd_D = geoc2geod(theta, r0_km, velt, velr)
 
     return np.vstack([velp,vel_gd_N,-vel_gd_D]).T
-
-
