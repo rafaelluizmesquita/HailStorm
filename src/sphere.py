@@ -14,7 +14,7 @@ except:
     # print("Couldn't get 'get_neutral_wind_purehwm'!")
     pass
 from .eqs_of_motion import frdotdot, ftdotdot, fpdotdot, frdot, ftdot, fpdot, centrifugal_coriolis
-from .geodesy import geoc2geod,geod2geoc,geodetic2geocentricXYZ,ECEFtoENUMatrix,geodetic2geocentriclat
+from .geodesy import geoc2geod,geod2geoc,geodetic2geocentricXYZ,ECEFtoENUMatrix,geodetic2geocentriclat,ECEF2geodetic
 
 from .vectors import vecmag
 from .param_estimates import get_Yuan2017_rhoestimate
@@ -43,6 +43,12 @@ class Spheresim(object):
                  HWMparams=None,
                  sunlightparams=None):
         """
+        Simulate motion of a sphere in geocentric (r, theta, phi) coordinates, including centrifugal and Coriolis forces
+
+        The simulation is performed via execution of member function Spheresim.run()
+
+        Output is given in ENU (geodetic) coordinates (although see member functions get_gc_coords, get_ecef_coordinates, get_gd_coords, etc.)
+
         alt_km0       : Initial (geodetic) altitude [km]
         gdlat0        : Initial (geodetic) lat      [deg]
         glon0         : Initial lon (NOTE: geodlon == geoclon == geoglon)
@@ -381,6 +387,10 @@ class Spheresim(object):
             self.result['accel_coriolisN'] = cc_gd_N[ifin]  # m/s^2
             self.result['accel_coriolisU'] = -cc_gd_D[ifin]  # m/s^2
 
+            self.result['accel_E'] = self.result[['accel_dragE','accel_gravityE','accel_buoyancyE','accel_coriolisE']].sum(axis=1)
+            self.result['accel_N'] = self.result[['accel_dragN','accel_gravityN','accel_buoyancyN','accel_coriolisN']].sum(axis=1)
+            self.result['accel_U'] = self.result[['accel_dragU','accel_gravityU','accel_buoyancyU','accel_coriolisU']].sum(axis=1)
+
             self.result['Uwind'] = vneutr_sph_arr[ifin,2]          # Eastward wind, m/s
             self.result['Vwind'] = vneutr_gd_N[ifin]               # Northward wind, m/s
             self.result['Wwind'] = -vneutr_gd_D[ifin]              # Upward wind, m/s
@@ -390,6 +400,7 @@ class Spheresim(object):
                     'velE','velN','velU',
                     'Uwind','Vwind','Wwind',
                     'rho','T_atmos','T_sphere',
+                    'accel_E','accel_N','accel_U',
                     'accel_dragE','accel_dragN','accel_dragU',
                     'accel_gravityE','accel_gravityN','accel_gravityU',
                     'accel_buoyancyE','accel_buoyancyN','accel_buoyancyU',
@@ -452,6 +463,10 @@ class Spheresim(object):
         return Cd
 
     def get_ecef_coordinates(self):
+        if 'xecef' in self.result.columns:
+            print("Already calculated ECEF coordinates; check sphere.result[['xecef','yecef','zecef']]")
+            return
+
         res = self.result
         gdlat,glon,alt = res['gdlat'],res['glon'],res['h_km']
         x,y,z = geodetic2geocentricXYZ(gdlat,glon,alt)
@@ -860,3 +875,222 @@ def get_rocket_velocity(ts_flight,ts_alt_km,ts_gdlat,ts_glon):
     gdlat,h_km,vel_gd_N,vel_gd_D = geoc2geod(theta, r0_km, velt, velr)
 
     return np.vstack([velp,vel_gd_N,-vel_gd_D]).T
+
+
+def calc_noisy_position(sph,dt_new,uncertainty_m=1.,
+                        add_vel_accel_ecef=True,
+                        add_vel_accel_enu=True):
+    """calc_noisy_position(sph)
+
+    Input
+    ========
+
+    sphere  : Spheresim object containing member .result that is a
+               pandas DataFrame
+
+    dt_new  : Desired time resolution [s]
+
+    Keywords
+    ========
+
+    uncertainty_m : Position uncertainty to add to each position vector [m]
+
+    Output
+    ========
+
+    df: A pandas DataFrame object containing the following columns
+    ['x', 'y', 'z', 'h_km', 'gdlat', 'glon']
+
+    """
+
+    try:
+        from scipy.interpolate import interp1d
+    except:
+        print("Couldn't interpolate scipy.interpolate.interp1d! Returning ...")
+        return None
+
+    # Make sure we have ecef coords
+    if 'xecef' not in sph.result.columns:
+        sph.get_ecef_coordinates()
+
+    res = sph.result
+
+    uncertainty_km = uncertainty_m/1000.
+
+    x = res['xecef'].values
+    y = res['yecef'].values
+    z = res['zecef'].values
+    t = res.index.values
+
+    xf = interp1d(t,x)
+    yf = interp1d(t,y)
+    zf = interp1d(t,z)
+
+    # 'h' stands for 'high-res'
+    th = np.arange(t[0],t[-1]+dt_new,dt_new)
+    nmeas = len(th)
+    xh = xf(th)
+    yh = yf(th)
+    zh = zf(th)
+
+    # Make random unit vectors
+    # nmeas = 1500
+    # uncertainty_m = 10.
+    noisev = np.random.uniform(low=-1.0,high=1.0,size=(3,nmeas))
+    noisev = noisev / np.sqrt(np.sum(noisev**2,axis=0))  # Normalize 'em
+    noisev *= np.random.normal(scale=uncertainty_km,size=nmeas)
+
+    # 'n' means 'noisy'
+    # rn = np.stack([xh,yh,zh])+noisev
+    xn = xh+noisev[0,:]
+    yn = yh+noisev[1,:]
+    zn = zh+noisev[2,:]
+
+    hn, latn, lonn = ECEF2geodetic(xn, yn, zn, degrees = True)
+
+    # Make dataframe for storing results
+    df = pd.DataFrame(index=th)
+
+    # df = df.set_index(th)
+    df['x'] = xn
+    df['y'] = yn
+    df['z'] = zn
+
+    df['h_km'] = hn
+    df['gdlat'] = latn
+    df['glon'] = lonn
+
+    if add_vel_accel_ecef or add_vel_accel_enu:
+        posv = df[['x','y','z']].values.T
+        vel_v, acc_v = calc_vel_and_accel_from_ECEF_position(posv,dt_new)
+                        
+        if add_vel_accel_ecef:
+            df['vx'] = vel_v[0]
+            df['vy'] = vel_v[1]
+            df['vz'] = vel_v[2]
+            df['ax'] = acc_v[0]
+            df['ay'] = acc_v[1]
+            df['az'] = acc_v[2]
+
+        if add_vel_accel_enu:
+            
+            vel_v_enu = ecefvec_to_geodvec(posv,vel_v)
+            acc_v_enu = ecefvec_to_geodvec(posv,acc_v)
+
+            df['velE'] = vel_v_enu[0]
+            df['velN'] = vel_v_enu[1]
+            df['velU'] = vel_v_enu[2]
+            df['accel_E'] = acc_v_enu[0]
+            df['accel_N'] = acc_v_enu[1]
+            df['accel_U'] = acc_v_enu[2]
+
+    return df
+
+
+def calc_vel_and_accel_from_ECEF_position(posv,dt,
+                                          geod=False):
+    """calc_vel_and_accel_from_ECEF_position(sph)
+
+    Calculate velocity and acceleration given ECEF position vector.
+
+    This is done using np.gradient, which computes (see documentation) "second
+    order accurate central differences in the interior points and either first
+    or second order accurate one-sides (forward or backwards) differences at the
+    boundaries."
+
+    NOTE: This assumes that the sampling rate is constant for all measurements in posv!
+
+    Input
+    ========
+
+    posv  : Position vector in ECEF coordinates, (shape 3,N) [km]
+
+    Output
+    ========
+
+    A tuple: (vel_v_enu, acc_v_enu)
+
+    these are the velocity and acceleration vectors in ENU (geodetic) coordinates
+
+    """
+
+    # Get geocentric coordinates
+    
+    r_km = np.sqrt(np.sum(posv**2,axis=0))
+    theta = np.arctan2(np.sqrt(np.sum(posv[:2]**2,axis=0)),posv[2])
+    phi = np.arctan2(posv[1],posv[0])
+
+    cost = np.cos(theta)
+    sint = np.sin(theta)
+
+    cosp = np.cos(phi)
+    sinp = np.sin(phi)
+    
+    # Calculate velocity, acceleration
+    vel_v = np.gradient(posv*1000.,dt,axis=1)
+    acc_v = np.gradient(vel_v,dt,axis=1)
+
+    if geod:
+        vel_v_enu = ecefvec_to_geodvec(posv,vel_v)
+        acc_v_enu = ecefvec_to_geodvec(posv,acc_v)
+
+        return vel_v_enu, acc_v_enu
+
+    return vel_v, acc_v
+
+    # vx,vy,vz = vel_v
+    # ax,ay,az = acc_v
+
+    # Transform vel to spherical coordinates
+    # vr = vx*sint*cosp+vy*sint*sinp+vz*cost
+    # vt = vx*cost*cosp+vy*cost*sinp-vz*sint
+    # vp = -vx*sinp+vy*cosp
+
+    # # Transform accel to spherical coordinates
+    # ar = ax*sint*cosp+ay*sint*sinp+az*cost
+    # at = ax*cost*cosp+ay*cost*sinp-az*sint
+    # ap = -ax*sinp+ay*cosp
+
+    # # Spherical vel to geodetic
+    # gdlat,h_km,v_gd_N,v_gd_D = geoc2geod(np.rad2deg(theta), r_km, vt, vr)
+
+    # # Spherical vel to geodetic
+    # gdlat,h_km,a_gd_N,a_gd_D = geoc2geod(np.rad2deg(theta), r_km, at, ar)
+
+    # vel_v_enu = np.vstack([vp,v_gd_N,-v_gd_D]).T
+    # acc_v_enu = np.vstack([ap,a_gd_N,-a_gd_D]).T
+
+    # return vel_v_enu, acc_v_enu
+
+
+def ecefvec_to_geodvec(posecef,vececef):
+    """
+    Shape of posecef and vececef must be (3,N)
+    """
+
+    posv = posecef
+
+    # Geocentric coords
+    r_km = np.sqrt(np.sum(posv**2,axis=0))
+    theta = np.arctan2(np.sqrt(np.sum(posv[:2]**2,axis=0)),posv[2])
+    phi = np.arctan2(posv[1],posv[0])
+
+    # triglets
+    cost = np.cos(theta)
+    sint = np.sin(theta)
+
+    cosp = np.cos(phi)
+    sinp = np.sin(phi)
+    
+    vx,vy,vz = vececef
+
+    # Transform vel to spherical coordinates
+    vr = vx*sint*cosp+vy*sint*sinp+vz*cost
+    vt = vx*cost*cosp+vy*cost*sinp-vz*sint
+    vp = -vx*sinp+vy*cosp
+
+    # Spherical vel to geodetic
+    gdlat,h_km,v_gd_N,v_gd_D = geoc2geod(np.rad2deg(theta), r_km, vt, vr)
+    v_enu = np.vstack([vp,v_gd_N,-v_gd_D])
+
+    return v_enu

@@ -19,7 +19,7 @@ lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(250,500, upleg 
 
 datetime0 = datetime(2017,3,2,5,47,0)   # Needed for external model calculations (e.g., MSIS, HWM)
 
-alt_km0,gdlat0,glon0 = 200,0,0
+alt_km0,gdlat0,glon0 = 200,65.1256,212.5081  # Poker Flat
 vel_enu0 = [0,0,0]            # m/s
 
 # Length of simulation and timestep (in seconds!)
