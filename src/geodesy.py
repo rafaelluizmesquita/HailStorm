@@ -160,6 +160,48 @@ def geodetic2geocentricXYZ(geodeticlat, geodeticlon, height, returnR = False, de
         return x, y, z
 
 
+def ECEF2geodetic(x, y, z, degrees = True):
+    """ 
+    convert from x, y, z ECEF to geodetic coordinates, h, lat, lon.
+    returns h, lat, lon
+
+    input should be given in km
+
+    Using the Zhu algorithm described in:
+    J. Zhu, "Conversion of Earth-centered Earth-fixed coordinates 
+    to geodetic coordinates," IEEE Transactions on Aerospace and 
+    Electronic Systems, vol. 30, pp. 957-961, 1994.
+    """
+
+    conv = r2d if degrees else 1.
+
+    # compute the lon straighforwardly
+    lon = ((np.arctan2(y, x)*180/np.pi) % 360)/180*np.pi * conv
+
+    # input params
+    e = np.sqrt(WGS84_e2)
+    a = WGS84_a
+    b = a*np.sqrt(1 - e**2)
+    r = np.sqrt(x**2 + y**2)
+
+    # and enter the algorithm...
+    l = e**2 / 2.
+    m = (r / a)**2
+    n = ((1 - e**2) * z / b)**2
+    i = -(2 * l**2 + m + n) / 2.
+    k = l**2 * (l**2 - m - n)
+    q = (m + n - 4 * l**2)**3/216. + m * n * l**2
+    D = np.sqrt((2 * q - m * n * l**2) * m * n * l**2 + 0j)
+    beta = i/3. - (q + D)**(1/3.) - (q - D)**(1/3.) 
+    t = np.sqrt(np.sqrt(beta**2 - k) - (beta + i)/2) - np.sign(m - n) * np.sqrt((beta - i) / 2)
+    r0 = r / (t + l)
+    z0 = (1 - e**2) * z / (t - l)
+    lat = np.arctan(z0 / ((1 - e**2) * r0)) * conv
+    h = np.sign(t - 1 + l) * np.sqrt((r - r0)**2 + (z - z0)**2)
+
+    return h.real, lat.real, lon
+
+
 def ECEFtoENUMatrix(lon, gclat):
     phi = np.deg2rad(lon)
     lamb = np.deg2rad(gclat)

@@ -194,9 +194,14 @@ def get_sphere_target_vector(sphObj,t_i):
 
     dfslice = sphObj.result.iloc[t_i]
 
-    accel_totE = dfslice[['accel_dragE','accel_gravityE','accel_buoyancyE','accel_coriolisE']].sum()
-    accel_totN = dfslice[['accel_dragN','accel_gravityN','accel_buoyancyN','accel_coriolisN']].sum()
-    accel_totU = dfslice[['accel_dragU','accel_gravityU','accel_buoyancyU','accel_coriolisU']].sum()
+    # 2022/11/14 I have added 'accel_E', 'accel_N', and 'accel_U' to 'result' dataframe in sphere.py
+    # accel_totE = dfslice[['accel_dragE','accel_gravityE','accel_buoyancyE','accel_coriolisE']].sum()
+    # accel_totN = dfslice[['accel_dragN','accel_gravityN','accel_buoyancyN','accel_coriolisN']].sum()
+    # accel_totU = dfslice[['accel_dragU','accel_gravityU','accel_buoyancyU','accel_coriolisU']].sum()
+
+    accel_totE = dfslice['accel_E']
+    accel_totN = dfslice['accel_N']
+    accel_totU = dfslice['accel_U']
 
     # Sphere properties that we use
     V = sphObj.initparms['sphere']['V']  # volume, m^3
