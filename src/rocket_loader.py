@@ -151,3 +151,45 @@ def get_ram_unitvec_ENU(lats,lons,alts):
     ramvecENU = []
     ramvecENU = np.vstack([ECEFtoENU[:,:,i]@ramvecECEF[:,i].flatten() for i in range(len(lons)-1)])
     return ramvecENU
+
+def getSphereV0(lats,lons,alts,sphvel,rocram = 1000):
+    '''
+    User can use this function to get the initial velocity of the sphere given the ram
+    velocity of the rocket and a certain velocity of ejection of the sphere.
+
+    - Input:
+        - lats: array with at least 2 latitudes that define the ram direction of rocket
+        - lons: array with at least 2 longitudes that define the ram direction of rocket
+        - alts: array with at least 2 altitudes that define the ram direction of rocket
+        - sphvel: ejection velocity vector for the sphere in m/s
+        - rocram (optional): ram velocity of the rocket in m/s (default is 1000 m/s)
+
+    - Output:
+        - sphvecvel: Array with the initial velocity of a sphere released at array
+        [lats[0],lons[0],alts[0]] with rocram and sphvel velocity.
+
+    - Note:
+        - Needs 'geopy' module to calculate the distances between latitude longitude
+        points
+    '''
+    try:
+        from geopy.distance import distance
+        from geopy.point import Point
+    except:
+        print('Must have geopy module installed!')
+
+    a = Point(lats[0], lons[0], alts[0])
+    b = Point(lats[0], lons[1], alts[0])
+    dX = distance(a, b).m
+
+    a = Point(lats[0], lons[0], alts[0])
+    b = Point(lats[1], lons[0], alts[0])
+    dY = distance(a, b).m
+
+    dZ = 1000*np.abs(alts[0]-alts[1])
+
+    v = [dX,dY,dZ]
+    v_hat = v / np.linalg.norm(v)
+
+    sphvecvel = rocram*v_hat+sphvel
+    return sphvecvel
