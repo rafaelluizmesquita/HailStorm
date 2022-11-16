@@ -194,6 +194,10 @@ def get_ram_unitvec_ENU(lats,lons,alts):
 
 #     sphvecvel = rocram*v_hat+sphvel
 #     return sphvecvel
+# from hailstorm.src.rocket_loader import getSphereV0
+# z0 = 50
+# maxalt = 400
+# getSphereV0(z0,maxalt)
 
 def getSphereV0(z0,maxalt,
                 ramspeed_km_s=1.0,
@@ -261,7 +265,7 @@ def getSphereV0(z0,maxalt,
 
 
     # Now get initial lat/lon for sphere
-    lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(dropalt,maxalt,
+    lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(z0,maxalt,
                                                                      upleg=upleg,
                                                                      plots=False)
 

@@ -77,6 +77,7 @@ class Spheresim(object):
         nsteps = int((tend-tstart)//h)+1
 
         self.result = None      # This gets created after we call self.run()
+        self.result_old = None      # This gets created after we call self.resample_result_and_calc__noisy_position()
         self._altfuncs = None
 
         if callable(use_neutralwindfunc):
@@ -570,6 +571,133 @@ class Spheresim(object):
 
         return displacementvecENU
 
+    def resample_result_and_calc_noisy_position(self,
+                                                dt_new,
+                                                npts_avg,
+                                                uncertainty_m=1.):
+        """Spheresim.resample_result_and_calc_noisy_position()
+    
+        Input
+        ========
+    
+        dt_new  : Desired time resolution [s]
+        npts_avg: Number of points for averaging away noise
+
+        Keywords
+        ========
+    
+        uncertainty_m : Position uncertainty to add to each position vector [m]
+    
+        Output
+        ========
+    
+        None! Just changes stuff
+
+        """
+    
+        try:
+            from scipy.interpolate import interp1d
+        except:
+            print("Couldn't interpolate scipy.interpolate.interp1d! Returning ...")
+            return None
+    
+        # Make sure we have ecef coords
+        if 'xecef' not in self.result.columns:
+            self.get_ecef_coordinates()
+    
+        self.result_old = self.result.copy()
+        res = self.result
+
+        uncertainty_km = uncertainty_m/1000.
+    
+        t = res.index
+
+        # 'h' stands for 'high-res'
+        th = np.arange(t[0],t[-1]+dt_new,dt_new)
+        res = res.reindex(t.union(th)).interpolate('index').reindex(th)
+        nmeas = len(th)
+
+        # x = res['xecef'].values
+        # y = res['yecef'].values
+        # z = res['zecef'].values
+    
+        # xf = interp1d(t,x)
+        # yf = interp1d(t,y)
+        # zf = interp1d(t,z)
+    
+        # 'h' stands for 'high-res'
+        # xh = xf(th)
+        # yh = yf(th)
+        # zh = zf(th)
+        xh,yh,zh = res['xecef'].values,res['yecef'].values,res['zecef'].values
+    
+        # Make random unit vectors
+        # nmeas = 1500
+        # uncertainty_m = 10.
+        noisev = np.random.uniform(low=-1.0,high=1.0,size=(3,nmeas))
+        noisev = noisev / np.sqrt(np.sum(noisev**2,axis=0))  # Normalize 'em
+        noisev *= np.random.normal(scale=uncertainty_km,size=nmeas)
+    
+        # 'n' means 'noisy'
+        # rn = np.stack([xh,yh,zh])+noisev
+        xn = xh+noisev[0,:]
+        yn = yh+noisev[1,:]
+        zn = zh+noisev[2,:]
+    
+        hn, latn, lonn = ECEF2geodetic(xn, yn, zn, degrees = True)
+    
+        # Make dataframe for storing results
+        # df = pd.DataFrame(index=th)
+    
+        # df = df.set_index(th)
+        res['xecef'] = xn
+        res['yecef'] = yn
+        res['zecef'] = zn
+    
+        res['h_km'] = hn
+        res['gdlat'] = latn
+        res['glon'] = lonn
+    
+        # if add_vel_accel_ecef or add_vel_accel_enu:
+        posv = res[['xecef','yecef','zecef']].values.T
+        vel_v, acc_v = calc_vel_and_accel_from_ECEF_position(posv,dt_new)
+                            
+        #     if add_vel_accel_ecef:
+        #         df['vx'] = vel_v[0]
+        #         df['vy'] = vel_v[1]
+        #         df['vz'] = vel_v[2]
+        #         df['ax'] = acc_v[0]
+        #         df['ay'] = acc_v[1]
+        #         df['az'] = acc_v[2]
+    
+        #     if add_vel_accel_enu:
+                
+        vel_v_enu = ecefvec_to_geodvec(posv,vel_v)
+        acc_v_enu = ecefvec_to_geodvec(posv,acc_v)
+    
+        res['velE'] = vel_v_enu[0]
+        res['velN'] = vel_v_enu[1]
+        res['velU'] = vel_v_enu[2]
+        res['accel_E'] = acc_v_enu[0]
+        res['accel_N'] = acc_v_enu[1]
+        res['accel_U'] = acc_v_enu[2]
+    
+        # dfr = df.rolling(npts_avg,center=True).mean().iloc[::int(1/dt_new)]
+        print("Calculating {npts_avg}-point average of {1/dt_new:.2f}-Hz resampled DataFrame")
+        res = res.rolling(npts_avg,center=True).mean().iloc[::npts_avg]
+
+        dt_avg = res.index[1]-res.index[0]
+        print("Calculating velocity and acceleration from resampled, noised, and averaged position")
+        velvrenu,accvrenu = calc_vel_and_accel_from_ECEF_position(res[['xecef','yecef','zecef']].values.T,
+                                                                  dt_avg,
+                                                                  geod=True)
+
+        res['velE'],res['velN'],res['velU'] = velvrenu
+        res['accel_E'],res['accel_N'],res['accel_U'] = accvrenu
+
+        self.result = res
+
+        # return df
 
     def print_ic_summary(self):
         parm = self.initparms
