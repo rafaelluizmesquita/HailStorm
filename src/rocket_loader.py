@@ -210,7 +210,19 @@ def getSphereV0(z0,maxalt,
                 rotate_ramvec_upward_angle=0.,
                 spinfreq=0.,
                 dt_since_z0=0.,
-                payloadax_string='x'):
+                payloadax_string='x',
+                rocket_spinaxis__alt_for_fixing=None,
+                rocket_spinaxis__upleg=None):
+
+    # If no altitude provided for calculating rocket spin axis, just use the altitude where
+    # the user wants to drop the sphere (i.e., variable 'z0')
+    if rocket_spinaxis__alt_for_fixing is None:
+        rocket_spinaxis__alt_for_fixing = z0
+
+    # If no specification of whether to calculate spin axis on upleg or downleg, just use what the user specifies
+    # for the sphere drop (i.e., variable 'upleg')
+    if rocket_spinaxis__upleg is None:
+        rocket_spinaxis__upleg = upleg
 
     ##################################################
     # Get rocket "trajectory" and ram unit vector in ENU coordinates
@@ -218,9 +230,8 @@ def getSphereV0(z0,maxalt,
     # The point here is to get a vector that points mostly up, and is tangent to the trajectory at lower altitudes
 
     # z0,maxalt = 50,300
-    lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(z0,maxalt,
-                                                                    landinglat = landinglat,
-                                                                     upleg=upleg,
+    lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(rocket_spinaxis__alt_for_fixing,maxalt,landinglat = landinglat,
+                                                                     upleg=rocket_spinaxis__upleg,
                                                                      plots=False)
 
     if not np.isclose(fakeshiftlat,0.):
