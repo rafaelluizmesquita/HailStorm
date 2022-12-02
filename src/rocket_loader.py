@@ -45,7 +45,7 @@ def load_attitude_data(tlaunch=datetime(2016, 12, 25, 17, 10, 0)):
     return attSol
 
 
-def rocketTrajSim(maxalt = 200, landinglat=None, plots = False):
+def rocketTrajSim(maxalt = 200, landinglat = None, plots = False):
     """
     Rocket trajectory simulation for the Poker Flat Research Range.
 
@@ -83,15 +83,17 @@ def rocketTrajSim(maxalt = 200, landinglat=None, plots = False):
     return np.array([lat,lon,alt])
 
 
-def ramSpheres(z0,maxalt,landinglat=None,upleg = True, plots = False):
+def ramSpheres(z0,maxalt,landinglat = 67.53845, upleg = True, plots = False):
     """
     User rocketSim() (see above) to find the trajectory and estimate the ram direction of the spheres.
     - Input:
         - z0: Altitude of the release (km)
         - maxalt: Intended apogee for the rocket (km)
         - upleg (optional, True by default): If set to False, the spheres are released at z0 in the downleg.
+        - landinglat: Latitude of landing for the rocket trajectory. Defaults to 67.53845N
         - plots (optional, False by default): If set to True, it will produce one 3D plot of the rocket and
                                               ram direction of spheres
+
     - Output:
         - lataltc: The angle formed by the ram direction in the lat/alt plane (radians).
         - latlonc: The angle formed by the ram direction in the lat/lon plane (radians).
@@ -209,6 +211,7 @@ def get_ram_unitvec_ENU(lats,lons,alts):
 def getSphereV0(z0,maxalt,
                 ramspeed_km_s=1.0,
                 ej_speed_km_s=0.01,
+                landinglat = 67.53845,
                 upleg=True,
                 fakeshiftlat=0.,
                 landinglat=None,
@@ -231,54 +234,54 @@ def getSphereV0(z0,maxalt,
 
     ##################################################
     # Get rocket "trajectory" and ram unit vector in ENU coordinates
-    
+
     # The point here is to get a vector that points mostly up, and is tangent to the trajectory at lower altitudes
 
     # z0,maxalt = 50,300
     lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(rocket_spinaxis__alt_for_fixing,maxalt,
-                                                                     landinglat=landinglat,
+                                                                     landinglat = landinglat,
                                                                      upleg=rocket_spinaxis__upleg,
                                                                      plots=False)
-    
+
     if not np.isclose(fakeshiftlat,0.):
         print(f"Shifting latitude of rocket trajectory by {fakeshiftlat}°")
     fitlat += fakeshiftlat
 
     x,y,z = geodetic2geocentricXYZ(fitlat, fitlon, fitalt, returnR = False, degrees = True)
     dx,dy,dz = np.diff(x),np.diff(y),np.diff(z)
-    
+
     ds = np.sqrt(dx**2+dy**2+dz**2)
     ramvecECEF = np.vstack([dx,dy,dz])
     ramvecECEF = ramvecECEF/np.sqrt(np.sum(ramvecECEF**2,axis=0))
-    
+
     ECEFtoENU = ECEFtoENUMatrix(fitlon, fitlat)
     ramvecENU = ECEFtoENU[:,:,0]@ramvecECEF[:,0].flatten()
-    
+
     # rotate ramvec upward
     def rotate_ENUvec_upward(enuvec,theta):
         e,n,u = enuvec
         p = np.sqrt(e**2+n**2)  # perp component
-    
+
         tr = np.deg2rad(theta)
-    
+
         pnew = p*np.cos(tr)-u*np.sin(tr)
         unew = p*np.sin(tr)+u*np.cos(tr)
-    
+
         enew = pnew/np.sqrt((n/e)**2+1)*np.sign(e)
         nnew = n/e*enew
-    
+
         return np.array([enew,nnew,unew])
-    
+
     spinaxisvecENU = rotate_ENUvec_upward(ramvecENU,rotate_ramvec_upward_angle)
     spinaxisvecECEF = ECEFtoENU[:,:,0].T@spinaxisvecENU
     tmpxaxisECEF = np.cross(np.array([0,1,0]),spinaxisvecECEF)
     tmpyaxisECEF = np.cross(spinaxisvecECEF,tmpxaxisECEF)
-    
+
     payloadxECEF =  tmpxaxisECEF*np.cos(2*np.pi*spinfreq*dt_since_z0)+tmpyaxisECEF*np.sin(2*np.pi*spinfreq*dt_since_z0)
     payloadyECEF = -tmpxaxisECEF*np.sin(2*np.pi*spinfreq*dt_since_z0)+tmpyaxisECEF*np.cos(2*np.pi*spinfreq*dt_since_z0)
     payloadxENU = ECEFtoENU[:,:,0]@payloadxECEF
     payloadyENU = ECEFtoENU[:,:,0]@payloadyECEF
-    
+
     if payloadax_string == 'y':
         payloadvecENU = payloadyENU
     elif payloadax_string == 'x':
@@ -287,17 +290,17 @@ def getSphereV0(z0,maxalt,
 
     # Now get initial lat/lon for sphere
     lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(z0,maxalt,
-                                                                     landinglat=landinglat,
+                                                                     landinglat = landinglat,
                                                                      upleg=upleg,
                                                                      plots=False)
 
     fitlat += fakeshiftlat
 
     ramvecENU = get_ram_unitvec_ENU(fitlat,fitlon,fitalt)[0,:]
-    
+
     ##################################################
     # Set up sphere simulation
-    
+
     spheret0velvecENU = (ramvecENU*ramspeed_km_s+payloadvecENU*ej_speed_km_s)*1000  # convert to m/s
     # spherespeed = np.linalg.norm(spheret0velvecENU)
     # spheret0velunitvecENU = spheret0velvecENU/spherespeed

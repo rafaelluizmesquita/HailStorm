@@ -576,40 +576,40 @@ class Spheresim(object):
                                                 npts_avg,
                                                 uncertainty_m=1.):
         """Spheresim.resample_result_and_calc_noisy_position()
-    
+
         Input
         ========
-    
+
         dt_new  : Desired time resolution [s]
         npts_avg: Number of points for averaging away noise
 
         Keywords
         ========
-    
+
         uncertainty_m : Position uncertainty to add to each position vector [m]
-    
+
         Output
         ========
-    
+
         None! Just changes stuff
 
         """
-    
+
         try:
             from scipy.interpolate import interp1d
         except:
             print("Couldn't interpolate scipy.interpolate.interp1d! Returning ...")
             return None
-    
+
         # Make sure we have ecef coords
         if 'xecef' not in self.result.columns:
             self.get_ecef_coordinates()
-    
+
         self.result_old = self.result.copy()
         res = self.result
 
         uncertainty_km = uncertainty_m/1000.
-    
+
         t = res.index
 
         # 'h' stands for 'high-res'
@@ -620,48 +620,48 @@ class Spheresim(object):
         # x = res['xecef'].values
         # y = res['yecef'].values
         # z = res['zecef'].values
-    
+
         # xf = interp1d(t,x)
         # yf = interp1d(t,y)
         # zf = interp1d(t,z)
-    
+
         # 'h' stands for 'high-res'
         # xh = xf(th)
         # yh = yf(th)
         # zh = zf(th)
         xh,yh,zh = res['xecef'].values,res['yecef'].values,res['zecef'].values
-    
+
         # Make random unit vectors
         # nmeas = 1500
         # uncertainty_m = 10.
         noisev = np.random.uniform(low=-1.0,high=1.0,size=(3,nmeas))
         noisev = noisev / np.sqrt(np.sum(noisev**2,axis=0))  # Normalize 'em
         noisev *= np.random.normal(scale=uncertainty_km,size=nmeas)
-    
+
         # 'n' means 'noisy'
         # rn = np.stack([xh,yh,zh])+noisev
         xn = xh+noisev[0,:]
         yn = yh+noisev[1,:]
         zn = zh+noisev[2,:]
-    
+
         hn, latn, lonn = ECEF2geodetic(xn, yn, zn, degrees = True)
-    
+
         # Make dataframe for storing results
         # df = pd.DataFrame(index=th)
-    
+
         # df = df.set_index(th)
         res['xecef'] = xn
         res['yecef'] = yn
         res['zecef'] = zn
-    
+
         res['h_km'] = hn
         res['gdlat'] = latn
         res['glon'] = lonn
-    
+
         # if add_vel_accel_ecef or add_vel_accel_enu:
         posv = res[['xecef','yecef','zecef']].values.T
         vel_v, acc_v = calc_vel_and_accel_from_ECEF_position(posv,dt_new)
-                            
+
         #     if add_vel_accel_ecef:
         #         df['vx'] = vel_v[0]
         #         df['vy'] = vel_v[1]
@@ -669,21 +669,21 @@ class Spheresim(object):
         #         df['ax'] = acc_v[0]
         #         df['ay'] = acc_v[1]
         #         df['az'] = acc_v[2]
-    
+
         #     if add_vel_accel_enu:
-                
+
         vel_v_enu = ecefvec_to_geodvec(posv,vel_v)
         acc_v_enu = ecefvec_to_geodvec(posv,acc_v)
-    
+
         res['velE'] = vel_v_enu[0]
         res['velN'] = vel_v_enu[1]
         res['velU'] = vel_v_enu[2]
         res['accel_E'] = acc_v_enu[0]
         res['accel_N'] = acc_v_enu[1]
         res['accel_U'] = acc_v_enu[2]
-    
+
         # dfr = df.rolling(npts_avg,center=True).mean().iloc[::int(1/dt_new)]
-        print("Calculating {npts_avg}-point average of {1/dt_new:.2f}-Hz resampled DataFrame")
+        print("Calculating %i-point average of %2.2f-Hz resampled DataFrame"%(npts_avg,1./dt_new))
         res = res.rolling(npts_avg,center=True).mean().iloc[::npts_avg]
 
         dt_avg = res.index[1]-res.index[0]
@@ -1091,7 +1091,7 @@ def calc_noisy_position(sph,dt_new,uncertainty_m=1.,
     if add_vel_accel_ecef or add_vel_accel_enu:
         posv = df[['x','y','z']].values.T
         vel_v, acc_v = calc_vel_and_accel_from_ECEF_position(posv,dt_new)
-                        
+
         if add_vel_accel_ecef:
             df['vx'] = vel_v[0]
             df['vy'] = vel_v[1]
@@ -1101,7 +1101,7 @@ def calc_noisy_position(sph,dt_new,uncertainty_m=1.,
             df['az'] = acc_v[2]
 
         if add_vel_accel_enu:
-            
+
             vel_v_enu = ecefvec_to_geodvec(posv,vel_v)
             acc_v_enu = ecefvec_to_geodvec(posv,acc_v)
 
@@ -1143,7 +1143,7 @@ def calc_vel_and_accel_from_ECEF_position(posv,dt,
     """
 
     # Get geocentric coordinates
-    
+
     r_km = np.sqrt(np.sum(posv**2,axis=0))
     theta = np.arctan2(np.sqrt(np.sum(posv[:2]**2,axis=0)),posv[2])
     phi = np.arctan2(posv[1],posv[0])
@@ -1153,7 +1153,7 @@ def calc_vel_and_accel_from_ECEF_position(posv,dt,
 
     cosp = np.cos(phi)
     sinp = np.sin(phi)
-    
+
     # Calculate velocity, acceleration
     vel_v = np.gradient(posv*1000.,dt,axis=1)
     acc_v = np.gradient(vel_v,dt,axis=1)
@@ -1209,7 +1209,7 @@ def ecefvec_to_geodvec(posecef,vececef):
 
     cosp = np.cos(phi)
     sinp = np.sin(phi)
-    
+
     vx,vy,vz = vececef
 
     # Transform vel to spherical coordinates
