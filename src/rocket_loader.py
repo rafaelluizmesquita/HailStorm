@@ -45,7 +45,7 @@ def load_attitude_data(tlaunch=datetime(2016, 12, 25, 17, 10, 0)):
     return attSol
 
 
-def rocketTrajSim(maxalt = 200, plots = False):
+def rocketTrajSim(maxalt = 200, landinglat=None, plots = False):
     """
     Rocket trajectory simulation for the Poker Flat Research Range.
 
@@ -56,13 +56,17 @@ def rocketTrajSim(maxalt = 200, plots = False):
         - track: list composed of [lat,lon,alt]
     """
 
+    pokerlat,finallat = 65.12658,67.53845
+
+    if landinglat is None:
+        landinglat = finallat
+
     kmax = maxalt/200.
     lataltc = np.array([-1.37515111e+02,  1.82434570e+04, -6.04867546e+05])*kmax
     latlonc = np.array([ 2.65716457e-02, -3.53467587e+00, -2.99812684e+01])
 
-    pokerlat,landinglat = 65.12658, 67.53845
+    x = np.arange(np.min(pokerlat),np.max(finallat)+1e-5,1e-4)
 
-    x = np.arange(np.min(pokerlat),np.max(landinglat)+1e-5,1e-4)
     if plots:
         import matplotlib.pyplot as plt
         plt.plot(x,np.polyval(lataltc,x))
@@ -71,12 +75,15 @@ def rocketTrajSim(maxalt = 200, plots = False):
         plt.show()
         plt.plot(np.polyval(lataltc,x),np.polyval(latlonc,x))
         plt.show()
-    lat,lon,alt = x,np.polyval(latlonc,x), np.polyval(lataltc,x)
+    lon,alt = np.polyval(latlonc,x), np.polyval(lataltc,x)
+
+    # Scale latitudes so that rocket touches down at landinglat instead of finallat
+    lat = np.linspace(pokerlat,landinglat,len(x))
 
     return np.array([lat,lon,alt])
 
 
-def ramSpheres(z0,maxalt,upleg = True, plots = False):
+def ramSpheres(z0,maxalt,landinglat=None,upleg = True, plots = False):
     """
     User rocketSim() (see above) to find the trajectory and estimate the ram direction of the spheres.
     - Input:
@@ -105,7 +112,7 @@ def ramSpheres(z0,maxalt,upleg = True, plots = False):
         raise Exception('Apogee (maxalt) must be larger than altitude of release (z0)',\
                         'Try the following syntax: findDir(z0,maxalt)')
     else:
-        rlat,rlon,ralt = rocketTrajSim(maxalt, plots = False)
+        rlat,rlon,ralt = rocketTrajSim(maxalt, landinglat=landinglat, plots = False)
 
         if upleg:
             ind0 = np.where(ralt>z0)[0][0]
@@ -204,6 +211,7 @@ def getSphereV0(z0,maxalt,
                 ej_speed_km_s=0.01,
                 upleg=True,
                 fakeshiftlat=0.,
+                landinglat=None,
                 rotate_ramvec_upward_angle=0.,
                 spinfreq=0.,
                 dt_since_z0=0.,
@@ -228,6 +236,7 @@ def getSphereV0(z0,maxalt,
 
     # z0,maxalt = 50,300
     lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(rocket_spinaxis__alt_for_fixing,maxalt,
+                                                                     landinglat=landinglat,
                                                                      upleg=rocket_spinaxis__upleg,
                                                                      plots=False)
     
@@ -278,6 +287,7 @@ def getSphereV0(z0,maxalt,
 
     # Now get initial lat/lon for sphere
     lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(z0,maxalt,
+                                                                     landinglat=landinglat,
                                                                      upleg=upleg,
                                                                      plots=False)
 
