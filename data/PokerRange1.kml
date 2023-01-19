@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2" xmlns:kml="http://www.opengis.net/kml/2.2" xmlns:atom="http://www.w3.org/2005/Atom">
+<Document>
+	<name>PokerRange1.kml</name>
+	<StyleMap id="m_ylw-pushpin">
+		<Pair>
+			<key>normal</key>
+			<styleUrl>#s_ylw-pushpin</styleUrl>
+		</Pair>
+		<Pair>
+			<key>highlight</key>
+			<styleUrl>#s_ylw-pushpin_hl1</styleUrl>
+		</Pair>
+	</StyleMap>
+	<Style id="s_ylw-pushpin">
+		<IconStyle>
+			<scale>1.1</scale>
+			<Icon>
+				<href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+			</Icon>
+			<hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
+		</IconStyle>
+	</Style>
+	<Style id="s_ylw-pushpin_hl1">
+		<IconStyle>
+			<scale>1.3</scale>
+			<Icon>
+				<href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+			</Icon>
+			<hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
+		</IconStyle>
+	</Style>
+	<Placemark>
+		<name>PFRR Flight Zones</name>
+		<styleUrl>#m_ylw-pushpin</styleUrl>
+		<Polygon>
+			<tessellate>1</tessellate>
+			<outerBoundaryIs>
+				<LinearRing>
+					<coordinates>
+						-146.0301482513531,65.28846372644036,0 -146.2752167923665,65.48733557345891,0 -141.5556568854843,66.75114403062102,0 -143.1127412975601,67.43927511124922,0 -145.871910230235,66.0583621689629,0 -146.1411862001189,66.13854725321868,0 -143.0343507689483,68.12363652237227,0 -143.265020889911,68.16796451195681,0 -142.1893956437204,68.88395069082935,0 -142.4090178142986,68.94002567296702,0 -141.0012571300032,69.7896610304436,0 -144.2489404023383,70.19288463951641,0 -145.2521622729741,68.92073074597138,0 -146.7377197178241,69.04281107599469,0 -148.4821264720064,68.99681463508547,0 -150.0990745082094,67.07440742359968,0 -148.1306079726108,65.6677985592505,0 -148.3012119941119,65.62364071544029,0 -147.5224581392006,65.03201403311921,0 -146.0301482513531,65.28846372644036,0 
+					</coordinates>
+				</LinearRing>
+			</outerBoundaryIs>
+		</Polygon>
+	</Placemark>
+</Document>
+</kml>

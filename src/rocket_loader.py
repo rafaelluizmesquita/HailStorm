@@ -85,7 +85,7 @@ def rocketTrajSim(maxalt = 200, landinglat = None, plots = False):
 
 def ramSpheres(z0,maxalt,landinglat = 67.53845, upleg = True, plots = False):
     """
-    User rocketSim() (see above) to find the trajectory and estimate the ram direction of the spheres.
+    Uses rocketSim() (see above) to find the trajectory and estimate the ram direction of the spheres.
     - Input:
         - z0: Altitude of the release (km)
         - maxalt: Intended apogee for the rocket (km)
