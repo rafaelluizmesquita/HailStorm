@@ -41,7 +41,9 @@ class Spheresim(object):
                  neutralwindf_parmdict=dict(),
                  get_debug_vars=True,
                  HWMparams=None,
-                 sunlightparams=None):
+                 sunlightparams=None,
+                 forward_model = True,
+                 Cd_modified = False):
         """
         Simulate motion of a sphere in geocentric (r, theta, phi) coordinates, including centrifugal and Coriolis forces
 
@@ -97,6 +99,7 @@ class Spheresim(object):
 
         self._neutralwindf_parmdict = neutralwindf_parmdict
 
+
         self.initparms = dict(alt_km=alt_km0,
                               gdlat=gdlat0,
                               glon=glon0,
@@ -109,7 +112,9 @@ class Spheresim(object):
                               nsteps=nsteps,
                               sphere=sphere,
                               sunlightparams=sunlightparams,
-                              get_debug_vars=get_debug_vars)
+                              get_debug_vars=get_debug_vars,
+                              forward_model = True,
+                              Cd_modified = Cd_modified)
 
     def solve(self):
 
@@ -124,7 +129,11 @@ class Spheresim(object):
         min_gcaltitude_m = parm['min_gcaltitude_km']*1000
         get_debug = parm['get_debug_vars']
 
+        print(self._neutralwindf_parmdict)
+
         get_neutral_windf = lambda T,h_km,gdlat,glon: self._neutralwindf(T,h_km,gdlat,glon,**self._neutralwindf_parmdict)
+
+
 
         # Convert initial (geodetic) lat, altitude, and velocity components to geocentric
         theta0, r0_km, vtheta0, vr0 = geod2geoc(parm['gdlat'], parm['alt_km'],
@@ -190,6 +199,7 @@ class Spheresim(object):
             r,t,p = rarr[i],tarr[i],parr[i]
             rdot,tdot,pdot = rdotarr[i],tdotarr[i],pdotarr[i]
 
+
             ####################
             # k1 vector
             rtpargs1 = (T,r,t,p,rdot,tdot,pdot)
@@ -197,7 +207,9 @@ class Spheresim(object):
             output1 = calculate_forces(*rtpargs1,parm['sphere'],
                                        get_neutral_windf,
                                        return_debug=get_debug,
-                                       sunlightparams=parm['sunlightparams'])
+                                       sunlightparams=parm['sunlightparams'],
+                                       Cd_modified=parm['Cd_modified'])#,
+                                       # wind_func_parms = self._neutralwindf_parmdict)
             a_gravity_r1,a_buoyancy_r1,a_drag_vec1 = output1[0:3]
             a_drag_r1,a_drag_t1,a_drag_p1 = a_drag_vec1
 
@@ -228,7 +240,14 @@ class Spheresim(object):
             output2 = calculate_forces(*rtpargs2,parm['sphere'],
                                        get_neutral_windf,
                                        return_debug=False,
-                                       sunlightparams=parm['sunlightparams'])
+                                       sunlightparams=parm['sunlightparams'],
+                                       Cd_modified=parm['Cd_modified'])
+            #
+            # output2 = calculate_forces(*rtpargs1,parm['sphere'],
+            #                            get_neutral_windf,
+            #                            return_debug=False,
+            #                            sunlightparams=parm['sunlightparams'],
+            #                            wind_func_parms = self._neutralwindf_parmdict)
             a_gravity_r2,a_buoyancy_r2,a_drag_vec2 = output2[0:3]
             a_gravandbuoyancy_r2 = a_gravity_r2+a_buoyancy_r2
             a_drag_r2,a_drag_t2,a_drag_p2 = a_drag_vec2
@@ -252,7 +271,15 @@ class Spheresim(object):
             output3 = calculate_forces(*rtpargs3,parm['sphere'],
                                        get_neutral_windf,
                                        return_debug=False,
-                                       sunlightparams=parm['sunlightparams'])
+                                       sunlightparams=parm['sunlightparams'],
+                                       Cd_modified=parm['Cd_modified'])
+
+            # output3 = calculate_forces(*rtpargs1,parm['sphere'],
+            #                            get_neutral_windf,
+            #                            return_debug=False,
+            #                            sunlightparams=parm['sunlightparams'],
+            #                            wind_func_parms = self._neutralwindf_parmdict)
+
             a_gravity_r3,a_buoyancy_r3,a_drag_vec3 = output3[0:3]
             a_gravandbuoyancy_r3 = a_gravity_r3+a_buoyancy_r3
             a_drag_r3,a_drag_t3,a_drag_p3 = a_drag_vec3
@@ -276,7 +303,15 @@ class Spheresim(object):
             output4 = calculate_forces(*rtpargs4,parm['sphere'],
                                        get_neutral_windf,
                                        return_debug=False,
-                                       sunlightparams=parm['sunlightparams'])
+                                       sunlightparams=parm['sunlightparams'],
+                                       Cd_modified=parm['Cd_modified'])
+
+            # output4 = calculate_forces(*rtpargs1,parm['sphere'],
+            #                            get_neutral_windf,
+            #                            return_debug=False,
+            #                            sunlightparams=parm['sunlightparams'],
+            #                            wind_func_parms = self._neutralwindf_parmdict)
+
             a_gravity_r4,a_buoyancy_r4,a_drag_vec4 = output4[0:3]
             a_gravandbuoyancy_r4 = a_gravity_r4+a_buoyancy_r4
             a_drag_r4,a_drag_t4,a_drag_p4 = a_drag_vec4
@@ -317,7 +352,15 @@ class Spheresim(object):
             outputl = calculate_forces(*rtpargsl,parm['sphere'],
                                        get_neutral_windf,
                                        return_debug=get_debug,
-                                       sunlightparams=parm['sunlightparams'])
+                                       sunlightparams=parm['sunlightparams'],
+                                       Cd_modified=parm['Cd_modified'])
+
+            # outputl = calculate_forces(*rtpargs1,parm['sphere'],
+            #                            get_neutral_windf,
+            #                            return_debug=get_debug,
+            #                            sunlightparams=parm['sunlightparams'],
+            #                            wind_func_parms = self._neutralwindf_parmdict)
+
             a_gravity_rl,a_buoyancy_rl,a_drag_vecl = outputl[0:3]
             # a_gravandbuoyancy_rl = a_gravity_rl+a_buoyancy_rl
             a_drag_rl,a_drag_tl,a_drag_pl = a_drag_vecl
@@ -919,7 +962,8 @@ def calculate_sphere_temperature(T,r,t,p,rdot,tdot,pdot,v_neutr,rho_atmos,T_atmo
 def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
                      neutralwindfunc,
                      return_debug=False,
-                     sunlightparams=None):
+                     sunlightparams=None,
+                     Cd_modified=False):
     """
     sunlightparams anticipates that we implement the effects of sunlight on sphere temperature
 
@@ -952,7 +996,8 @@ def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
                                       sunlightparams=sunlightparams)
 
     a_drag_vec = calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,
-                                            rho_atmos,T_atmos,T_sphere,v_neutr,sphere)
+                                            rho_atmos,T_atmos,T_sphere,v_neutr,sphere, Cd_modified=Cd_modified)
+
 
     if return_debug:
         return a_gravity_r,a_buoyancy_r,a_drag_vec,\

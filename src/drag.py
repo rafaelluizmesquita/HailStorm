@@ -139,7 +139,7 @@ def dragforce_vector(rho_atmos,A,Cd,vvec_rel):
     return -rho_atmos*A*Cd*vecmag(vvec_rel)*vvec_rel/2
 
 
-def calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,rho_atmos,T_atmos,T_sphere,v_neutr,sphere):
+def calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,rho_atmos,T_atmos,T_sphere,v_neutr,sphere, Cd_modified = False):
     """
     INPUTS
     ============================
@@ -179,6 +179,12 @@ def calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,rho_atmos,T_atmos,T_sphere
     Cd = DragCoeff(ReyN,Ma,
                    T=T_atmos,
                    TW=T_sphere)
+
+    if Cd_modified:
+        nCd = np.size(Cd)
+        randomCd = np.random.uniform(0.5, 1.5, nCd)
+        #print('Random uncertainty on Cd active...')
+        Cd = Cd * randomCd
 
     a_drag_vec = dragforce_vector(rho_atmos,sphere['A'],Cd,vvec_rel)/sphere['mass']
 
