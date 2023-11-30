@@ -16,10 +16,22 @@ def read_nth_pickle(arg, folder_path):
 
 
 import sys
-hailstormdir = "/Users/mesqur1/Documents/GitHub/"
+
+if sys.platform == 'linux' or sys.platform == 'linux2':
+    # Linux system:
+    hailstormdir = "/disks/dsrg1/Hailstorm/"
+    hailstormdirsrc = "/disks/dsrg1/Hailstorm/Hailstorm/src/"
+elif sys.platform == 'darwin':
+    # MacOS system:
+    hailstormdir = "/Users/mesqur1/Documents/GitHub/"
+    hailstormdirsrc = "/Users/mesqur1/Documents/GitHub/Hailstorm/src/"
+else:
+    #TODO: SAME AS WINDOWS FOLDER STRUCTURE AS BEFORE. RAISE ERROR
+    hailstormdir = "/Users/mesqur1/Documents/GitHub/"
+    hailstormdirsrc = "/Users/mesqur1/Documents/GitHub/Hailstorm/src/"
+
 if hailstormdir not in sys.path:
     sys.path.append(hailstormdir)
-hailstormdirsrc = "/Users/mesqur1/Documents/GitHub/HailStorm/src/"
 if hailstormdirsrc not in sys.path:
     sys.path.append(hailstormdirsrc)
 
@@ -81,35 +93,35 @@ def set_size(width, fraction=1):
 
     return fig_dim
 
-def read_super_soaker(index = 0):
-    # Define the file path and list of files
-    supersoakerfile = '/Users/mesqur1/Desktop/Programs/AdvectionPaper/TMA_Profiles_NEW/'
-    supersoakerfiles = ['Po180126-1412-1.vel',
-                        'Po180126-1416-1.vel',
-                        'Po180126-1449-1.vel',
-                        'Po180126-1452-1.vel']
-
-    # Check if the input index is valid
-    if 0 <= index <= 3:
-        filename = supersoakerfiles[index]
-    else:
-        print("Invalid index. Defaulting to index 0.")
-        filename = supersoakerfiles[0]
-
-    # Define the header rows to skip
-    skiprows = 9  # Skip the first 9 rows
-
-    # Read the file into a DataFrame, specifying column names
-    df = pd.read_csv(supersoakerfile + filename, sep=r'\s+', header=None, skiprows=skiprows,
-                     names=['Alt(km)', 'u(m/s)', 'v(m/s)', 'uerr(m/s)', 'verr(m/s)'])
-
-    # Drop rows where any value is -9999.0
-    df = df[(df != -9999.0).all(1)]
-
-    # Reset the index of the resulting DataFrame
-    df.reset_index(drop=True, inplace=True)
-
-    return df
+# def read_super_soaker(index = 0):
+#     # Define the file path and list of files
+#     supersoakerfile = '/Users/mesqur1/Desktop/Programs/AdvectionPaper/TMA_Profiles_NEW/'
+#     supersoakerfiles = ['Po180126-1412-1.vel',
+#                         'Po180126-1416-1.vel',
+#                         'Po180126-1449-1.vel',
+#                         'Po180126-1452-1.vel']
+#
+#     # Check if the input index is valid
+#     if 0 <= index <= 3:
+#         filename = supersoakerfiles[index]
+#     else:
+#         print("Invalid index. Defaulting to index 0.")
+#         filename = supersoakerfiles[0]
+#
+#     # Define the header rows to skip
+#     skiprows = 9  # Skip the first 9 rows
+#
+#     # Read the file into a DataFrame, specifying column names
+#     df = pd.read_csv(supersoakerfile + filename, sep=r'\s+', header=None, skiprows=skiprows,
+#                      names=['Alt(km)', 'u(m/s)', 'v(m/s)', 'uerr(m/s)', 'verr(m/s)'])
+#
+#     # Drop rows where any value is -9999.0
+#     df = df[(df != -9999.0).all(1)]
+#
+#     # Reset the index of the resulting DataFrame
+#     df.reset_index(drop=True, inplace=True)
+#
+#     return df
 def Wprof_calc(altitude):
     # Define the parameters
     min_altitude = np.min(altitude)
@@ -243,7 +255,18 @@ def loadSpheres(z0,maxalt,upleg = True, plots = False,uncertainty_m = 10.,window
         plt.ylabel('Altitude [km]')
         plt.legend()
         plt.ylim(0,200)
-        plt.savefig('/Users/mesqur1/Desktop/FIGURES/low/WindsFunc_'+constantOrNot+'.png',
+
+        if sys.platform == 'linux' or sys.platform == 'linux2':
+            # Linux system:
+            diagoutpath = "/disks/dsrg1/Hailstorm/figures/diag/"
+        elif sys.platform == 'darwin':
+            # MacOS system:
+            diagoutpath = "/Users/mesqur1/Desktop/FIGURES/low/"
+        else:
+            # TODO: SAME AS WINDOWS FOLDER STRUCTURE AS BEFORE. RAISE ERROR
+            diagoutpath = "/Users/mesqur1/Desktop/FIGURES/low/"
+
+        plt.savefig(diagoutpath+'/WindsFunc_'+constantOrNot+'.png',
                     bbox_to_anchor = 'tight',
                     format='png',
                     facecolor='white', edgecolor=None)
@@ -419,9 +442,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Read DataFrame from the argth pickle file.")
     parser.add_argument("--nths", default=[0,1,2,3,4,5,6,7,8,9,10],
                         type=list, help="Index of the pickle file to read")
-    parser.add_argument("--folder_path", default='/Users/mesqur1/Desktop/WX/UVW_PKLs/',
+    if sys.platform == 'linux' or sys.platform == 'linux2':
+        #Linux system:
+        defaulf_folderpath = '/disks/dsrg1/Hailstorm/WX/UVW_PKLs/'
+        defaulf_outputpath = '/disks/dsrg1/Hailstorm/hailstone_pickle_files/'
+    elif sys.platform == 'darwin':
+        #MacOS system:
+        defaulf_folderpath = '/Users/mesqur1/Desktop/WX/UVW_PKLs/'
+        defaulf_outputpath = '/Users/mesqur1/Desktop/WX/OutputHailstones/'
+    else:
+        #Other system, probably windows?
+        #TODO: fix this for repo raise error if running in windows:
+        defaulf_folderpath = '/Users/mesqur1/Desktop/WX/UVW_PKLs/'
+        defaulf_outputpath = '/Users/mesqur1/Desktop/WX/OutputHailstones/'
+
+
+    parser.add_argument("--folder_path", default=defaulf_folderpath,
                         help="Path to the folder containing pickle files")
-    parser.add_argument("--output_folder", default='/Users/mesqur1/Desktop/WX/OutputHailstones/',
+    parser.add_argument("--output_path", default=defaulf_outputpath,
                         help="Output folder to save Hailstone pickle files")
 
     args = parser.parse_args()
@@ -433,7 +471,7 @@ if __name__ == "__main__":
 
         nth_df, pickle_file = read_nth_pickle(i, args.folder_path)
         output_file = 'Hailstone_'+pickle_file.split('UVW')[-1]
-        output_fold = '/Users/mesqur1/Desktop/WX/Hailstones/'
+        output_fold = args.output_path
         fulloutput = output_fold+output_file
 
         # Check if the folder exists
