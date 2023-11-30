@@ -440,8 +440,10 @@ def get_output_df(samp_spheres,retr_spheres):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Read DataFrame from the argth pickle file.")
-    parser.add_argument("--nths", default=[0,1,2,3,4,5,6,7,8,9,10],
-                        type=list, help="Index of the pickle file to read")
+    parser.add_argument("--nth_min", default=0,
+                        type=list, help="Index of the first pickle file to read")
+    parser.add_argument("--nth_max", default=10,
+                        type=list, help="Index of the last pickle file to read")
     if sys.platform == 'linux' or sys.platform == 'linux2':
         #Linux system:
         defaulf_folderpath = '/disks/dsrg1/Hailstorm/WX/UVW_PKLs/'
@@ -466,7 +468,7 @@ if __name__ == "__main__":
     alt_of_release = [300]
     max_alt = 400
 
-    for i in args.nths:
+    for i in range(args.nth_min,args.nth_max):
         print(f'Doing {i}-th neutral wind profile from WX!')
 
         nth_df, pickle_file = read_nth_pickle(i, args.folder_path)
@@ -492,3 +494,4 @@ if __name__ == "__main__":
         print(df_model_output.columns)
         print(df_model_output.shape)
         df_model_output.to_pickle(fulloutput)
+        print(f'Done with {i}-th neutral wind profile from WX!')
