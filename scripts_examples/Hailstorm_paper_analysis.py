@@ -16,6 +16,7 @@ def read_nth_pickle(arg, folder_path):
 
 
 import sys
+sys.stderr = sys.stdout
 
 if sys.platform == 'linux' or sys.platform == 'linux2':
     # Linux system:
@@ -51,14 +52,23 @@ from scipy import integrate, optimize
 from scipy.interpolate import griddata
 
 import matplotlib.pyplot as plt
-
-from hailstorm.src.sphere import Spheresim,Spherecluster,calc_noisy_position
-from hailstorm.src.rocket_loader import ramSpheres,rocketTrajSim,getSphereV0
-import hailstorm.src.inversion
-importlib.reload(hailstorm.src.inversion)
-from hailstorm.src.inversion import get_sphere_target_vector,get_sphere_target_function,get_full_target_function,\
-    get_wind_measurements
-
+print('Hey Ryan', flush = True)
+try:
+    from src.sphere import Spheresim, Spherecluster, calc_noisy_position
+    from src.rocket_loader import ramSpheres, rocketTrajSim, getSphereV0
+    import src.inversion
+    importlib.reload(src.inversion)
+    from src.inversion import get_sphere_target_vector, get_sphere_target_function, get_full_target_function, \
+        get_wind_measurements
+except ImportError:
+    # Handle ImportError or ModuleNotFoundError
+    from HailStorm.src.sphere import Spheresim, Spherecluster, calc_noisy_position
+    from HailStorm.src.rocket_loader import ramSpheres, rocketTrajSim, getSphereV0
+    import HailStorm.src.inversion
+    importlib.reload(HailStorm.src.inversion)
+    from HailStorm.src.inversion import get_sphere_target_vector, get_sphere_target_function, get_full_target_function, \
+        get_wind_measurements
+    
 def set_size(width, fraction=1):
     """Set figure dimensions to avoid scaling in LaTeX.
 
@@ -134,7 +144,15 @@ def Wprof_calc(altitude):
     w = amplitude * np.sin(2 * np.pi / wavelength * (altitude - mean_altitude)) + (amplitude + min_altitude)
 
     return w
+def get_now():
+    # Get the current date and time
+    current_datetime = datetime.now()
 
+    # Format the datetime as a string
+    formatted_datetime = current_datetime.strftime("%Y-%m-%d %H:%M:%S")
+
+    # Print the formatted datetime
+    return formatted_datetime
 def loadSpheres(z0,maxalt,upleg = True, plots = False,uncertainty_m = 10.,window_npts = 101,
                 ej_speed_km_s = .0025, useRam = True,samplingrate = 100,
                 constantOrNot = 'constant_winds', diags = False,landinglat = 67.53845,
@@ -142,11 +160,12 @@ def loadSpheres(z0,maxalt,upleg = True, plots = False,uncertainty_m = 10.,window
 
     lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(z0,maxalt,landinglat = landinglat,
                                                                      upleg = upleg, plots = plots)
-    print('Loading Spheres')
+    
+    print('Loading Spheres',get_now(), flush = True)
 
 
     if useRam:
-        print('Using ram vel')
+        print('Using ram vel',get_now(), flush = True)
         alt_km0s,gdlat0s,glon0s = [fitalt[0],fitalt[0]],[fitlat[0],fitlat[0]],[fitlon[0],fitlon[0]]
         ramspeed_km_s = 1.
         v01 = getSphereV0(z0,maxalt,
@@ -195,11 +214,10 @@ def loadSpheres(z0,maxalt,upleg = True, plots = False,uncertainty_m = 10.,window
 
     HWMparams = None # Parameters for HWM model (if we ever implement it)
     sunlightparams = None # Parameters for sunlight (for modeling how sunlight affects the sphere's temperature)
-    print(alt_km0s)
+    print(f'alt_km0s = {alt_km0s}',get_now(), flush = True)
     nsph = len(alt_km0s)
     sphs = []
     for i in range(nsph):
-        print(i)
         alt_km0 = alt_km0s[i]
         gdlat0 = gdlat0s[i]
         glon0 = glon0s[i]
@@ -441,12 +459,12 @@ def get_output_df(samp_spheres,retr_spheres):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Read DataFrame from the argth pickle file.")
     parser.add_argument("--nth_min", default=0,
-                        type=list, help="Index of the first pickle file to read")
+                        type=int, help="Index of the first pickle file to read")
     parser.add_argument("--nth_max", default=10,
-                        type=list, help="Index of the last pickle file to read")
+                        type=int, help="Index of the last pickle file to read")
     if sys.platform == 'linux' or sys.platform == 'linux2':
         #Linux system:
-        defaulf_folderpath = '/disks/dsrg1/Hailstorm/WX/UVW_PKLs/'
+        defaulf_folderpath = '/disks/dsrg1/Hailstorm/UVW_PKLs/'
         defaulf_outputpath = '/disks/dsrg1/Hailstorm/hailstone_pickle_files/'
     elif sys.platform == 'darwin':
         #MacOS system:
@@ -458,7 +476,6 @@ if __name__ == "__main__":
         defaulf_folderpath = '/Users/mesqur1/Desktop/WX/UVW_PKLs/'
         defaulf_outputpath = '/Users/mesqur1/Desktop/WX/OutputHailstones/'
 
-
     parser.add_argument("--folder_path", default=defaulf_folderpath,
                         help="Path to the folder containing pickle files")
     parser.add_argument("--output_path", default=defaulf_outputpath,
@@ -467,31 +484,29 @@ if __name__ == "__main__":
     args = parser.parse_args()
     alt_of_release = [300]
     max_alt = 400
-
+    print(args.nth_min,args.nth_max,get_now(), flush = True)
     for i in range(args.nth_min,args.nth_max):
-        print(f'Doing {i}-th neutral wind profile from WX!')
+        print(f'Doing {i}-th neutral wind profile from WX!',get_now(), flush = True)
 
         nth_df, pickle_file = read_nth_pickle(i, args.folder_path)
         output_file = 'Hailstone_'+pickle_file.split('UVW')[-1]
         output_fold = args.output_path
         fulloutput = output_fold+output_file
-
-        # Check if the folder exists
-        if not os.path.exists(output_fold):
-            # Create the folder if it doesn't exist
-            os.makedirs(output_fold)
-            print(f"Folder '{output_fold}' created.")
-
-        print(fulloutput)
-
-        samp_spheres = get_sph_set(df = nth_df,altofrelease = alt_of_release,maxalt=max_alt)
-        constornot = 'get_neutral_wind'
-        retr_spheres = optimize_sphset(constornot, samp_spheres)
-
-        df_model_output = get_output_df(samp_spheres=samp_spheres,
+        if os.path.exists(fulloutput):
+            print(f"The file '{fulloutput}' exists. Skipped!", flush = True)
+        else:
+            # Check if the folder exists
+            if not os.path.exists(output_fold):
+                # Create the folder if it doesn't exist
+                os.makedirs(output_fold)
+                print(f"Folder '{output_fold}' created.",get_now(), flush = True)
+            print(f"The file '{fulloutput}' Doesn't exist. Working on it!", flush = True)
+            samp_spheres = get_sph_set(df = nth_df,altofrelease = alt_of_release,maxalt=max_alt)
+            constornot = 'get_neutral_wind'
+            retr_spheres = optimize_sphset(constornot, samp_spheres)
+    
+            df_model_output = get_output_df(samp_spheres=samp_spheres,
                                         retr_spheres=retr_spheres)
 
-        print(df_model_output.columns)
-        print(df_model_output.shape)
-        df_model_output.to_pickle(fulloutput)
-        print(f'Done with {i}-th neutral wind profile from WX!')
+            df_model_output.to_pickle(fulloutput)
+            print(f'Done with {i}-th neutral wind profile from WX!',get_now(), flush = True)
