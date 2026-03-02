@@ -247,10 +247,12 @@ def loadSpheres(z0,maxalt,upleg = True, plots = False,uncertainty_m = 10.,window
                         min_gcaltitude_km = 10,
                         tend=tend,
                         use_neutralwindfunc=constantOrNot,#get_neutral_wind or constant_winds
+                        use_atmosmodelfunc='get_atmos_model_with_profile',
                         spheremass=sphereprop['M'],
                         sphereradius=sphereprop['radius'],
                         get_debug_vars=True,
-                        neutralwindf_parmdict=dict(ensamble = ensamble),
+                        neutralwindf_parmdict=dict(ensamble=ensamble, profile_blend_km=30.0),
+                        atmosmodelf_parmdict=dict(ensamble=ensamble, profile_blend_km=30.0),
                         forward_model = True,
                         Cd_modified = True)
         # Solve equations of motion

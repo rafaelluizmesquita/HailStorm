@@ -4,7 +4,7 @@ import pandas as pd
 
 from .gravity_buoyancy import gravity_force,buoyancy_force
 from .drag import calculate_dragaccel_vector,Reynolds,Mach,DragCoeff
-from .atmosphere import atmos_model_rho_and_T,get_neutral_wind, use_constantwinds
+from .atmosphere import atmos_model_rho_and_T, get_neutral_wind, use_constantwinds, get_atmos_model_with_profile
 
 havepurehwmfunc = False
 try:
@@ -37,8 +37,10 @@ class Spheresim(object):
                  spheremass=0.28,  #
                  sphereradius=0.6,
                  use_neutralwindfunc='get_neutral_wind',
+                 use_atmosmodelfunc='atmos_model_rho_and_T',
                  # neutralwindf_parmdict=dict(scalingU = 2.05,scalingV = 1.25, scalingW = 0.005, k = 0.1),
-                 neutralwindf_parmdict=dict(),
+                 neutralwindf_parmdict=None,
+                 atmosmodelf_parmdict=None,
                  get_debug_vars=True,
                  HWMparams=None,
                  sunlightparams=None,
@@ -97,7 +99,21 @@ class Spheresim(object):
         #     print("Using modified HWM for neutral wind!")
         # self._neutralwindf = get_neutral_wind
 
+        if callable(use_atmosmodelfunc):
+            self._atmosmodelf = use_atmosmodelfunc
+        elif (use_atmosmodelfunc == 'get_atmos_model_with_profile'):
+            self._atmosmodelf = get_atmos_model_with_profile
+        elif (use_atmosmodelfunc == 'atmos_model_rho_and_T') or (use_atmosmodelfunc is None):
+            self._atmosmodelf = atmos_model_rho_and_T
+        else:
+            self._atmosmodelf = atmos_model_rho_and_T
+
+        if neutralwindf_parmdict is None:
+            neutralwindf_parmdict = {}
+        if atmosmodelf_parmdict is None:
+            atmosmodelf_parmdict = {}
         self._neutralwindf_parmdict = neutralwindf_parmdict
+        self._atmosmodelf_parmdict = atmosmodelf_parmdict
 
 
         self.initparms = dict(alt_km=alt_km0,
@@ -113,7 +129,7 @@ class Spheresim(object):
                               sphere=sphere,
                               sunlightparams=sunlightparams,
                               get_debug_vars=get_debug_vars,
-                              forward_model = True,
+                              forward_model = forward_model,
                               Cd_modified = Cd_modified)
 
     def solve(self):
@@ -132,6 +148,7 @@ class Spheresim(object):
         print(self._neutralwindf_parmdict)
 
         get_neutral_windf = lambda T,h_km,gdlat,glon: self._neutralwindf(T,h_km,gdlat,glon,**self._neutralwindf_parmdict)
+        get_atmos_modelf = lambda T,h_km,gdlat,glon: self._atmosmodelf(T,h_km,gdlat,glon,**self._atmosmodelf_parmdict)
 
 
 
@@ -205,6 +222,7 @@ class Spheresim(object):
             rtpargs1 = (T,r,t,p,rdot,tdot,pdot)
 
             output1 = calculate_forces(*rtpargs1,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=get_debug,
                                        sunlightparams=parm['sunlightparams'],
@@ -238,6 +256,7 @@ class Spheresim(object):
                 print("rtpargs2:")
                 print(rtpargs2)
             output2 = calculate_forces(*rtpargs2,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=False,
                                        sunlightparams=parm['sunlightparams'],
@@ -269,6 +288,7 @@ class Spheresim(object):
                 print(rtpargs3)
 
             output3 = calculate_forces(*rtpargs3,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=False,
                                        sunlightparams=parm['sunlightparams'],
@@ -301,6 +321,7 @@ class Spheresim(object):
                 print("rtpargs4:")
                 print(rtpargs4)
             output4 = calculate_forces(*rtpargs4,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=False,
                                        sunlightparams=parm['sunlightparams'],
@@ -350,6 +371,7 @@ class Spheresim(object):
             rtpargsl = (datetimes[i],rarr[i],tarr[i],parr[i],rdotarr[i],tdotarr[i],pdotarr[i])
 
             outputl = calculate_forces(*rtpargsl,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=get_debug,
                                        sunlightparams=parm['sunlightparams'],
@@ -769,7 +791,7 @@ class Spherecluster(object):
                  timestep=DEFAULT_TSTEP,
                  max_flight_time=2000,
                  # use_neutralwindfunc='get_neutral_wind',
-                 neutralwindf_parmdict=dict()):
+                 neutralwindf_parmdict=None):
 
         """
         INPUT
@@ -796,6 +818,9 @@ class Spherecluster(object):
                            eject_speed=[20,20,20],
                            payload_angle=[0,90,180])
         """
+
+        if neutralwindf_parmdict is None:
+            neutralwindf_parmdict = {}
 
         self.nSpheres = len(spheresdict['mass'])
         self.tstep = timestep
@@ -960,6 +985,7 @@ def calculate_sphere_temperature(T,r,t,p,rdot,tdot,pdot,v_neutr,rho_atmos,T_atmo
 
 
 def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
+                     atmosfunc,
                      neutralwindfunc,
                      return_debug=False,
                      sunlightparams=None,
@@ -977,7 +1003,7 @@ def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
     #                                                #so set (B_t, B_r) to (0,0)
 
     # Get atmospheric mass density and temperature
-    rho_atmos,T_atmos = atmos_model_rho_and_T(T,h_km,gdlat,glon)
+    rho_atmos,T_atmos = atmosfunc(T,h_km,gdlat,glon)
 
     ####################
     # Gravity and buoyancy force
@@ -1095,12 +1121,14 @@ def calc_noisy_position(sph,dt_new,uncertainty_m=1.,
     z = res['zecef'].values
     t = res.index.values
 
-    xf = interp1d(t,x)
-    yf = interp1d(t,y)
-    zf = interp1d(t,z)
+    xf = interp1d(t, x)
+    yf = interp1d(t, y)
+    zf = interp1d(t, z)
 
     # 'h' stands for 'high-res'
-    th = np.arange(t[0],t[-1]+dt_new,dt_new)
+    # Use a floor-based step count to avoid floating-point overshoot above t[-1].
+    nsteps_new = int(np.floor((t[-1] - t[0]) / dt_new)) + 1
+    th = t[0] + np.arange(nsteps_new) * dt_new
     nmeas = len(th)
     xh = xf(th)
     yh = yf(th)

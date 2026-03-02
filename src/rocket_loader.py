@@ -285,6 +285,15 @@ def getSphereV0(z0,maxalt,
         payloadvecENU = payloadyENU
     elif payloadax_string == 'x':
         payloadvecENU = payloadxENU
+    elif payloadax_string == '-y':
+        payloadvecENU = -payloadyENU
+    elif payloadax_string == '-x':
+        payloadvecENU = -payloadxENU
+    else:
+        raise ValueError(
+            "Unsupported payloadax_string. Use one of: 'x', 'y', '-x', '-y'. "
+            f"Got: {payloadax_string!r}"
+        )
 
 
     # Now get initial lat/lon for sphere

@@ -8,7 +8,7 @@ scripts_examples/test_full_J_target_function.py
 
 or to
 
-notebooks/optimization.ipynb
+notebooks/optimization_rank1_wu2020_target_function.ipynb
 
 S. M. Hatch and R. L. Mesquita
 October 2022

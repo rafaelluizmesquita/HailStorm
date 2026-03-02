@@ -1,228 +1,412 @@
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 from scipy.interpolate import griddata
+
 from .constants import MMMass
 from .geodesy import geod2geoc
 
-# Change: HWM needs the altitude to fetch the wind.
+
 try:
     import pyglow
+except Exception:
+    pyglow = None
+
+try:
+    import pyhwm
+except Exception:
+    pyhwm = None
+
+try:
+    import pyhwm2014
+except Exception:
+    pyhwm2014 = None
 
 
-    def get_neutral_wind(T, h_km, gdlat, glon, scalingU=2.05, scalingV=1.25, scalingW=None, k=0.05, ensamble = None):
-        """
-        This function generates a 1x3 wind vector, fetched from HWM/Pyglow:
-        - Inputs:
-            - T: datetime object, specifies when to run model
-            - r: geocentric altitude + earth Radius (???)
-            - gdlat: geodetic latitude [deg]
-            - glon: geographic longitude (NOTE! For longitude, there is no difference between geodetic and geocentric)
-            - h_km : geodetic altitude [km]
-            (optional):
-            - scalingU: Scaling factor for the zonal winds (set to 2.05 by default)
-            - scalingV: Scaling factor for the meridional winds (set to 1.25 by default)
-            - scalingW: Scaling factor for the vertical winds (set to 0.005 by default)
-            - k: wavenumber for altitude oscillation of the vertical wind profile (set to 0.05 by default)
+def _compute_synthetic_vertical_wind(Uwind, Vwind, h_km, scalingW=None, k=0.05):
+    if scalingW is None:
+        scalingW = 0.01
 
-        - Ouputs:
-            - v_neutr: Neutral wind vector (in (radius,theta,phi) coordinates, NOT geocentric or geodetic!!!)
+    if h_km < 5:
+        return np.sqrt(Uwind ** 2.0 + Vwind ** 2.0) * np.sin(2 * np.pi * h_km * k) * scalingW + scalingW * h_km
+
+    return np.sqrt(Uwind ** 2.0 + Vwind ** 2.0) * np.sin(2 * np.pi * h_km * k) * scalingW
 
 
-        # The U,V,W components referenced below are
-            - u: zonal winds
-            - v: merid winds
-            - w: vertical winds:
-                here calculated as: scaleW*((u**2+v**2)**.5)*sin(k*h_km), where k = 0.1 km^{-1}
-        - ToDo:
-            - Need to
-        """
+def _smoothstep(x):
+    x = float(np.clip(x, 0.0, 1.0))
+    return x * x * (3.0 - 2.0 * x)
 
-        if isinstance(ensamble, pd.DataFrame):
+
+def _interp_profile_1d(h_prof, y_prof, h_km, method="linear"):
+    h_prof = np.asarray(h_prof, dtype=float)
+    y_prof = np.asarray(y_prof, dtype=float)
+    ok = np.isfinite(h_prof) & np.isfinite(y_prof)
+    h_prof = h_prof[ok]
+    y_prof = y_prof[ok]
+    if h_prof.size < 2:
+        return np.nan
+
+    # griddata works for 1D coordinates too, but may fail for cubic on sparse data.
+    y = griddata(h_prof, y_prof, float(h_km), method=method)
+    if y is None or not np.isfinite(y):
+        y = griddata(h_prof, y_prof, float(h_km), method="linear")
+    if y is None or not np.isfinite(y):
+        # final fallback nearest neighbor
+        y = y_prof[np.argmin(np.abs(h_prof - float(h_km)))]
+    return float(y)
+
+
+def _blend_profile_with_backend(h_km, h_prof, y_prof, y_backend, blend_km=25.0, interp_method="linear"):
+    """
+    Blend profile value with backend value around profile altitude bounds.
+
+    Transition behavior:
+    - Interior core: pure profile.
+    - Boundary bands: smooth profile->backend blend across +/- blend_km around
+      each profile edge.
+    - Far outside: pure backend.
+    """
+    h_prof = np.asarray(h_prof, dtype=float)
+    y_prof = np.asarray(y_prof, dtype=float)
+    ok = np.isfinite(h_prof) & np.isfinite(y_prof)
+    h_prof = h_prof[ok]
+    y_prof = y_prof[ok]
+    if h_prof.size < 2:
+        return float(y_backend)
+
+    h_min = float(np.min(h_prof))
+    h_max = float(np.max(h_prof))
+    blend_km = max(float(blend_km), 0.0)
+
+    # No blending requested: profile inside bounds, backend outside bounds.
+    if blend_km == 0.0:
+        if h_min <= h_km <= h_max:
+            return _interp_profile_1d(h_prof, y_prof, h_km, method=interp_method)
+        return float(y_backend)
+
+    if h_km < h_min - blend_km or h_km > h_max + blend_km:
+        return float(y_backend)
+
+    y_clamped = _interp_profile_1d(
+        h_prof,
+        y_prof,
+        np.clip(float(h_km), h_min, h_max),
+        method=interp_method,
+    )
+
+    # Interior core is pure profile.
+    if (h_min + blend_km) <= h_km <= (h_max - blend_km):
+        return float(y_clamped)
+
+    # Lower boundary transition: [h_min - blend, h_min + blend]
+    if h_km < (h_min + blend_km):
+        t = (h_km - (h_min - blend_km)) / (2.0 * blend_km)  # 0..1
+        w_profile = _smoothstep(t)
+        return float(w_profile * y_clamped + (1.0 - w_profile) * float(y_backend))
+
+    # Upper boundary transition: [h_max - blend, h_max + blend]
+    t = ((h_max + blend_km) - h_km) / (2.0 * blend_km)  # 1..0 across band
+    w_profile = _smoothstep(t)
+    return float(w_profile * y_clamped + (1.0 - w_profile) * float(y_backend))
+
+
+def _extract_uv_from_obj(obj):
+    if obj is None:
+        raise ValueError("No wind object returned")
+
+    if isinstance(obj, dict):
+        for u_key, v_key in (
+            ("u", "v"),
+            ("U", "V"),
+            ("zonal", "meridional"),
+            ("zonal_wind", "meridional_wind"),
+        ):
+            if u_key in obj and v_key in obj:
+                return float(obj[u_key]), float(obj[v_key])
+
+    if hasattr(obj, "u") and hasattr(obj, "v"):
+        return float(obj.u), float(obj.v)
+
+    if isinstance(obj, (tuple, list, np.ndarray)) and len(obj) >= 2:
+        return float(obj[0]), float(obj[1])
+
+    raise ValueError("Could not extract u/v winds from pyhwm output")
+
+
+def _get_hwm_winds_from_pyhwm(T, h_km, gdlat, glon, ap=10.0):
+    # Try pyhwm2014 HWM14 constructor API first (same pattern as winds_hwm.py).
+    if pyhwm2014 is not None:
+        hwm14_cls = getattr(pyhwm2014, "HWM14", None)
+        if hwm14_cls is not None:
+            try:
+                year = int(T.year)
+                day = int(T.timetuple().tm_yday)
+                ut = float(T.hour + T.minute / 60.0 + T.second / 3600.0)
+
+                h = hwm14_cls(
+                    alt=float(h_km),
+                    altlim=[float(h_km), float(h_km)],
+                    altstp=1,
+                    year=year,
+                    day=day,
+                    ut=ut,
+                    glat=float(gdlat),
+                    glon=float(glon),
+                    ap=[-1, float(ap)],
+                    option=1,
+                    verbose=False,
+                )
+
+                # pyhwm2014 exposes Uwind/Vwind fields.
+                u = float(np.ravel(h.Uwind)[0])
+                v = float(np.ravel(h.Vwind)[0])
+                return u, v
+            except Exception:
+                # Fall through to possible alternative pyhwm2014 wrappers.
+                try:
+                    model = hwm14_cls()
+                    out = model.run(T, float(h_km), float(gdlat), float(glon))
+                    return _extract_uv_from_obj(out)
+                except Exception:
+                    pass
+
+    # Try pyhwm module-level API variants.
+    if pyhwm is not None:
+        for fn_name in ("hwm14", "hwm", "run"):
+            fn = getattr(pyhwm, fn_name, None)
+            if callable(fn):
+                try:
+                    out = fn(T, float(h_km), float(gdlat), float(glon))
+                    return _extract_uv_from_obj(out)
+                except Exception:
+                    continue
+
+    raise ImportError("No compatible pyhwm backend available")
+
+
+def _get_backend_hwm_winds(T, h_km, gdlat, glon, scalingU=2.05, scalingV=1.25, scalingW=None, k=0.05, ap=10.0):
+    """
+    Get model winds from HWM backends (pyhwm preferred, pyglow fallback, else 0).
+    Returns (Uwind, Vwind, Wwind) in geodetic ENU convention.
+    """
+    Uwind = 0.0
+    Vwind = 0.0
+    have_hwm = False
+
+    # Primary wind backend: pyhwm/pyhwm2014.
+    if pyhwm is not None or pyhwm2014 is not None:
+        try:
+            u_pyhwm, v_pyhwm = _get_hwm_winds_from_pyhwm(T, h_km, gdlat, glon, ap=ap)
+            Uwind = u_pyhwm * scalingU
+            Vwind = v_pyhwm * scalingV
+            have_hwm = True
+        except Exception:
+            have_hwm = False
+
+    # Fallback wind backend: pyglow.
+    if (not have_hwm) and (pyglow is not None):
+        try:
+            pt = pyglow.Point(T, gdlat, glon, h_km)
+            pt.run_hwm()
+            Uwind = float(pt.u) * scalingU
+            Vwind = float(pt.v) * scalingV
+            have_hwm = True
+        except Exception:
+            have_hwm = False
+
+    Wwind = _compute_synthetic_vertical_wind(Uwind, Vwind, h_km, scalingW=scalingW, k=k)
+    return float(Uwind), float(Vwind), float(Wwind)
+
+
+def get_neutral_wind(
+    T,
+    h_km,
+    gdlat,
+    glon,
+    scalingU=2.05,
+    scalingV=1.25,
+    scalingW=None,
+    k=0.05,
+    ensamble=None,
+    ap=10.0,
+    profile_blend_km=25.0,
+    profile_interp_method="linear",
+):
+    """
+    Return neutral wind vector in spherical coords (r, theta, phi).
+    """
+    if isinstance(ensamble, pd.DataFrame):
+        required = {"ALT", "U", "V", "W"}
+        if required.issubset(set(ensamble.columns)):
             HProf = ensamble.ALT.values
             UProf = ensamble.U.values
             VProf = ensamble.V.values
             WProf = ensamble.W.values
 
-            Uwind = griddata(HProf, UProf, h_km, method='cubic')
-            Vwind = griddata(HProf, VProf, h_km, method='cubic')
-            Wwind = griddata(HProf, WProf, h_km, method='cubic')
+            U_model, V_model, W_model = _get_backend_hwm_winds(
+                T, h_km, gdlat, glon,
+                scalingU=scalingU, scalingV=scalingV, scalingW=scalingW, k=k, ap=ap
+            )
 
-            # Transform wind vector to geocentric coordinates
+            Uwind = _blend_profile_with_backend(
+                h_km, HProf, UProf, U_model,
+                blend_km=profile_blend_km,
+                interp_method=profile_interp_method,
+            )
+            Vwind = _blend_profile_with_backend(
+                h_km, HProf, VProf, V_model,
+                blend_km=profile_blend_km,
+                interp_method=profile_interp_method,
+            )
+            Wwind = _blend_profile_with_backend(
+                h_km, HProf, WProf, W_model,
+                blend_km=profile_blend_km,
+                interp_method=profile_interp_method,
+            )
+
             _, _, v_theta, v_r = geod2geoc(gdlat, h_km, Vwind, -Wwind)
-            # Now organize into spherical coordinates (r,theta,phi)
-            v_neutr = np.array([v_r, v_theta, Uwind]).reshape((1, 3))
-            return v_neutr
+            return np.array([v_r, v_theta, Uwind]).reshape((1, 3))
 
-        elif ensamble is None:
-            pt = pyglow.Point(T, gdlat, glon, h_km)  # dt, lat, lon, alt)
-            pt.run_hwm()
-            Uwind = pt.u * scalingU
-            Vwind = pt.v * scalingV
-            if scalingW is None:
-                scalingW = 0.01
-                if h_km < 5:
-                    pt = pyglow.Point(T, gdlat, glon, 120)  # dt, lat, lon, alt)
-                    pt.run_hwm()
-                    Uwind = pt.u * scalingU
-                    Vwind = pt.v * scalingV
+    if ensamble == "SS_HWM":
+        try:
+            df = pd.read_pickle("SS_HWM_Profile.pkl")
+            df.dropna(axis=0, how="any", inplace=True)
+            HProf = df.alt.values
+            UProf = df.u.values
+            VProf = df.v.values
+            WProf = df.w.values
 
-                    Wwind = np.sqrt(Uwind ** 2. + Vwind ** 2.) * np.sin(
-                        2 * np.pi * h_km * k) * scalingW + scalingW * h_km
-                else:
-                    Wwind = np.sqrt(Uwind ** 2. + Vwind ** 2.) * np.sin(2 * np.pi * h_km * k) * scalingW
-            else:
-                Wwind = np.sqrt(Uwind ** 2. + Vwind ** 2.) * np.sin(2 * np.pi * h_km * k) * scalingW
+            U_model, V_model, W_model = _get_backend_hwm_winds(
+                T, h_km, gdlat, glon,
+                scalingU=scalingU, scalingV=scalingV, scalingW=scalingW, k=k, ap=ap
+            )
 
-            # Transform wind vector to geocentric coordinates
+            Uwind = _blend_profile_with_backend(
+                h_km, HProf, UProf, U_model,
+                blend_km=profile_blend_km,
+                interp_method=profile_interp_method,
+            )
+            Vwind = _blend_profile_with_backend(
+                h_km, HProf, VProf, V_model,
+                blend_km=profile_blend_km,
+                interp_method=profile_interp_method,
+            )
+            Wwind = _blend_profile_with_backend(
+                h_km, HProf, WProf, W_model,
+                blend_km=profile_blend_km,
+                interp_method=profile_interp_method,
+            )
             _, _, v_theta, v_r = geod2geoc(gdlat, h_km, Vwind, -Wwind)
+            return np.array([v_r, v_theta, Uwind]).reshape((1, 3))
+        except Exception as exc:
+            print(f"An error occurred: {exc}")
+            print("Returning constant winds of [-40, 25, -15]")
+            return np.array([[-40.0, 25.0, -15.0]])
 
-            # Now organize into spherical coordinates (r,theta,phi)
-            v_neutr = np.array([v_r, v_theta, Uwind]).reshape((1, 3))
-
-            return v_neutr
-        elif ensamble == 'SS_HWM':
-            try:
-                # print(f'Executing the wind profile in ensamble mode with {ensamble} at {h_km}')
-
-                # Read the pickle file
-                df = pd.read_pickle('SS_HWM_Profile.pkl')
-                df.dropna(axis=0, how='any', inplace=True)
-                HProf = df.alt.values
-                UProf = df.u.values
-                VProf = df.v.values
-                WProf = df.w.values
+    Uwind, Vwind, Wwind = _get_backend_hwm_winds(
+        T, h_km, gdlat, glon,
+        scalingU=scalingU, scalingV=scalingV, scalingW=scalingW, k=k, ap=ap
+    )
+    _, _, v_theta, v_r = geod2geoc(gdlat, h_km, Vwind, -Wwind)
+    return np.array([v_r, v_theta, Uwind]).reshape((1, 3))
 
 
-                Uwind = griddata(HProf,UProf, h_km, method='linear')
-                Vwind = griddata(HProf,VProf, h_km, method='linear')
-                Wwind = griddata(HProf,WProf, h_km, method='linear')
-                # Transform wind vector to geocentric coordinates
-                _, _, v_theta, v_r = geod2geoc(gdlat, h_km, Vwind, -Wwind)
-                # Now organize into spherical coordinates (r,theta,phi)
-                v_neutr = np.array([v_r, v_theta, Uwind]).reshape((1, 3))
-                return v_neutr
-            except Exception as e:
-                print(f'An error occurred: {e}')
-                print(f'returning constant winds of {[-40, 25, -15]}' )
-
-                return [-40, 25, -15]
+def use_constantwinds(T, h_km, gdlat, glon):
+    return np.array([[-40.0, 25.0, -15.0]])
 
 
-    def use_constantwinds(T, h_km, gdlat, glon):
-        v_neutr = [-40, 25, -15]
-        return v_neutr
+def dumb_atmos_massdens_and_temperature_model(T, h_km, gdlat, glon, h0_km=500, n0=1e13, H_km=50, kgmol=MMMass):
+    """
+    Get mass density and temperature at given height, geodetic latitude, lon.
+    """
+    k0_km = 0
+    n0_mol = n0 / 6.02214076e23
+    rho_atmos = MMMass * n0_mol * np.exp(-(h_km - k0_km) / H_km)
+    T_atmos = 288.0
 
-    # def get_neutral_wind_purehwm(T,h_km,gdlat,glon,scalingU = 1,scalingV = 1, scalingW = 1, k = 0.0):
-    #     """
-    #     This function generates a 1x3 wind vector, fetched from HWM/Pyglow:
-    #     - Inputs:
-    #         - T: datetime object, specifies when to run model
-    #         - r: geocentric altitude + earth Radius (???)
-    #         - gdlat: geodetic latitude [deg]
-    #         - glon: geographic longitude (NOTE! For longitude, there is no difference between geodetic and geocentric)
-    #         - h_km : geodetic altitude [km]
-    #         (optional):
-    #         - scalingU: Scaling factor for the zonal winds (set to 2.05 by default)
-    #         - scalingV: Scaling factor for the meridional winds (set to 1.25 by default)
-    #         - scalingW: Scaling factor for the vertical winds (set to 0.005 by default)
-    #         - k: wavenumber for altitude oscillation of the vertical wind profile (set to 0.1 by default)
+    return rho_atmos, T_atmos
 
-    #     - Ouputs:
-    #         - v_neutr: Neutral wind vector (in (radius,theta,phi) coordinates, NOT geocentric or geodetic!!!)
-
-    #     # The U,V,W components referenced below are
-    #         - u: zonal winds
-    #         - v: merid winds
-    #         - w: vertical winds:
-    #             here calculated as: scaleW*((u**2+v**2)**.5)*sin(k*h_km), where k = 0.1 km^{-1}
-    #     - ToDo:
-    #         - Need to
-    #     """
-
-    #     pt = pyglow.Point(T,gdlat,glon,h_km)#dt, lat, lon, alt)
-    #     pt.run_hwm()
-    #     Uwind = pt.u*scalingU
-    #     Vwind = pt.v*scalingV
-    #     # Wwind = ((Uwind**2.+Vwind**2.)**.5)*np.sin(h_km*k)*scalingW
-    #     Wwind = 0
-
-    #     # Transform wind vector to geocentric coordinates
-    #     _, _, v_theta, v_r = geod2geoc(gdlat, h_km, Vwind, -Wwind)
-
-    #     # Now organize into spherical coordinates (r,theta,phi)
-    #     v_neutr = np.array([v_r,v_theta,Uwind]).reshape((1,3))
-
-    #     return v_neutr
-
-except:
-
-    print("Couldn't import pyglow! Using neutral wind == 0 ...")
-
-
-    def get_neutral_wind(T, r, gdlat, glon, h_km, scalingU=2.05, scalingV=1.25):
-        # Constant (zero) neutral wind for now
-        v_neutr = np.array([0, 0, 0]).reshape((1, 3))
-
-        return v_neutr
 
 try:
     from pymsis import msis
 
     def msis_atmos_massdens_and_temperature_modelPYMSIS(T, h_km, gdlat, glon):
-
         result = msis.run(T, glon, gdlat, h_km, geomagnetic_activity=-1)
         rho = result[0][0]
         Tn_msis = result[0][-1]
         return [rho, Tn_msis]
 
-
     atmos_model_rho_and_T = msis_atmos_massdens_and_temperature_modelPYMSIS
-except:
-    import pyglow
-
-
-    def msis_atmos_massdens_and_temperature_modelPYGLOW(T, h_km, gdlat, glon):
-        pt = pyglow.Point(T, gdlat, glon, h_km)  # dt, lat, lon, alt)
-        pt.run_msis()
-        return [pt.rho * 1e3, pt.Tn_msis]  # g/cm3 and K, 1e3 to transform into kg/m3
-
-
-    atmos_model_rho_and_T = msis_atmos_massdens_and_temperature_modelPYGLOW
-
+except Exception:
     try:
-        print("Couldn't import pyglow module! Trying msis2 ...")
-
         import msis2
 
-
         def msis_atmos_massdens_and_temperature_model(T, h_km, gdlat, glon):
-            msisout = msis2.run(T, h_km, gdlat, glon)  # geodetic latitude, longitude [deg]
-            # msisout['Total']  # 'Total' is 'Total mass density (g/cm3)' from msis_gtd8d.F90)
-            rho_atmos = msisout['Total'].values.flatten()[0] / 1000 * 1e6  # Total mass density in kg/m^3
-            T_atmos = msisout['Tn'].values.flatten()[0]
-
+            msisout = msis2.run(T, h_km, gdlat, glon)
+            rho_atmos = msisout["Total"].values.flatten()[0] / 1000 * 1e6
+            T_atmos = msisout["Tn"].values.flatten()[0]
             return rho_atmos, T_atmos
-
 
         atmos_model_rho_and_T = msis_atmos_massdens_and_temperature_model
-
-    except:
-        print("Couldn't import msis2 module! Using dumb atmospheric model ...")
-
-
-        def dumb_atmos_massdens_and_temperature_model(T, h_km, gdlat, glon, h0_km=500, n0=1e13, H_km=50, kgmol=MMMass):
-            """
-            Get mass density and temperature at given height, geodetic latitude, lon
-
-            n0 : Number density
-            """
-            k0_km = 0
-            n0_mol = n0 / 6.02214076e23
-            rho_atmos = MMMass * n0_mol * np.exp(-(h_km - k0_km) / H_km)
-            T_atmos = 288.
-
-            return rho_atmos, T_atmos
-
-
+    except Exception:
+        print("Couldn't import pymsis or msis2 module! Using dumb atmospheric model ...")
         atmos_model_rho_and_T = dumb_atmos_massdens_and_temperature_model
+
+
+# Save backend atmos model function before wrapping logic.
+_atmos_backend_rho_and_T = atmos_model_rho_and_T
+
+
+def get_atmos_model_with_profile(
+    T,
+    h_km,
+    gdlat,
+    glon,
+    ensamble=None,
+    profile_blend_km=25.0,
+    profile_interp_method="linear",
+    profile_rho_col_candidates=("RHO", "rho", "modelrho", "DENS", "dens"),
+    profile_temp_col_candidates=("T", "TEMP", "Tn", "T_atmos", "temp"),
+):
+    """
+    Optional blended density/temperature model:
+    - Uses ensemble/profile rho/T columns if present.
+    - Smoothly blends to backend atmos model near/outside profile altitude range.
+    """
+    rho_model, T_model = _atmos_backend_rho_and_T(T, h_km, gdlat, glon)
+
+    if not isinstance(ensamble, pd.DataFrame):
+        return rho_model, T_model
+
+    if "ALT" not in ensamble.columns:
+        return rho_model, T_model
+
+    h_prof = ensamble["ALT"].values
+
+    rho_col = next((c for c in profile_rho_col_candidates if c in ensamble.columns), None)
+    temp_col = next((c for c in profile_temp_col_candidates if c in ensamble.columns), None)
+
+    if rho_col is not None:
+        rho_prof = ensamble[rho_col].values
+        # Some legacy pipelines store log(rho) in modelrho.
+        if rho_col.lower() == "modelrho":
+            rho_prof = np.exp(rho_prof)
+        rho_out = _blend_profile_with_backend(
+            h_km, h_prof, rho_prof, rho_model,
+            blend_km=profile_blend_km,
+            interp_method=profile_interp_method,
+        )
+    else:
+        rho_out = rho_model
+
+    if temp_col is not None:
+        T_prof = ensamble[temp_col].values
+        T_out = _blend_profile_with_backend(
+            h_km, h_prof, T_prof, T_model,
+            blend_km=profile_blend_km,
+            interp_method=profile_interp_method,
+        )
+    else:
+        T_out = T_model
+
+    return float(rho_out), float(T_out)
