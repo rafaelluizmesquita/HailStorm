@@ -330,11 +330,37 @@ def dumb_atmos_massdens_and_temperature_model(T, h_km, gdlat, glon, h0_km=500, n
 try:
     from pymsis import msis
 
-    def msis_atmos_massdens_and_temperature_modelPYMSIS(T, h_km, gdlat, glon):
+    def msis_atmos_statePYMSIS(T, h_km, gdlat, glon):
+        """
+        Return composition-aware atmospheric state from PyMSIS.
+
+        PyMSIS output order:
+        [mass_density, N2, O2, O, He, H, Ar, N, anomalous_O, NO, temperature]
+        """
         result = msis.run(T, glon, gdlat, h_km, geomagnetic_activity=-1)
-        rho = result[0][0]
-        Tn_msis = result[0][-1]
-        return [rho, Tn_msis]
+        vals = np.asarray(result).reshape(-1)
+        if vals.size < 11:
+            raise ValueError(f"Unexpected PyMSIS output size: {vals.size}")
+
+        return {
+            "rho": float(vals[0]),
+            "Tn": float(vals[10]),
+            "species_number_density": {
+                "N2": float(vals[1]),
+                "O2": float(vals[2]),
+                "O": float(vals[3]),
+                "He": float(vals[4]),
+                "H": float(vals[5]),
+                "Ar": float(vals[6]),
+                "N": float(vals[7]),
+                "anomalous_O": float(vals[8]),
+                "NO": float(vals[9]),
+            },
+        }
+
+    def msis_atmos_massdens_and_temperature_modelPYMSIS(T, h_km, gdlat, glon):
+        state = msis_atmos_statePYMSIS(T, h_km, gdlat, glon)
+        return [state["rho"], state["Tn"]]
 
     atmos_model_rho_and_T = msis_atmos_massdens_and_temperature_modelPYMSIS
 except Exception:
