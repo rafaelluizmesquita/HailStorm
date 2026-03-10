@@ -203,7 +203,15 @@ def _dragcoeff_legacy_scalar(ReyN, M, T=288.16, TW=288.16):
     return CD
 
 
-def DragCoeffLegacy(ReyN,M,T = 288.16, TW = 288.16):
+def DragCoeffLegacy(
+    ReyN,
+    M,
+    T=288.16,
+    TW=288.16,
+    smooth_transitions=False,
+    m1_delta_log10=0.03,
+    m175_delta_log10=0.05,
+):
     '''
     Input:
         - ReyN: Reynolds number
@@ -223,17 +231,58 @@ def DragCoeffLegacy(ReyN,M,T = 288.16, TW = 288.16):
     TW_arr = np.asarray(TW, dtype=float)
 
     ReyN_b, M_b, T_b, TW_b = np.broadcast_arrays(ReyN_arr, M_arr, T_arr, TW_arr)
-    out = np.empty_like(ReyN_b, dtype=float)
 
-    for idx in np.ndindex(ReyN_b.shape):
-        out[idx] = _dragcoeff_legacy_scalar(
-            float(ReyN_b[idx]),
-            float(M_b[idx]),
-            float(T_b[idx]),
-            float(TW_b[idx]),
-        )
+    if not smooth_transitions:
+        out = np.empty_like(ReyN_b, dtype=float)
+        for idx in np.ndindex(ReyN_b.shape):
+            out[idx] = _dragcoeff_legacy_scalar(
+                float(ReyN_b[idx]),
+                float(M_b[idx]),
+                float(T_b[idx]),
+                float(TW_b[idx]),
+            )
+        return out.item() if out.shape == () else out
 
-    return out.item() if out.shape == () else out
+    # Smoothed legacy branch for visualization and stable transitions.
+    Re = np.maximum(np.abs(ReyN_b), SMALL)
+    Mv = M_b
+    M_safe = np.maximum(np.abs(Mv), SMALL)
+    T_safe = np.maximum(T_b, SMALL)
+
+    A0,A1,A2,A3,A4,A5 = 1.371,2.460e-4,-6.436e-7,5.2e-10,-1.796e-13,2.182e-17
+    gamma = A0 + A1*T_safe + A2*T_safe**2 + A3*T_safe**3 + A4*T_safe**4 + A5*T_safe**5
+    S = np.maximum(Mv * np.sqrt(np.maximum(gamma, SMALL) / 2.0), SMALL)
+    Tratio = np.maximum(TW_b / T_safe, SMALL)
+
+    cd_lo = 24.0 * (
+        Re + S * (4.33 + ((3.65 - 1.53 * Tratio) / (1.0 + 0.353 * Tratio)) * np.exp(-0.0247 * Re / S))
+    ) ** -1 + np.exp(-0.5 * Mv / np.sqrt(Re)) * (
+        ((4.5 + 0.38 * (0.3 * Re + 0.48 * np.sqrt(Re))) / (1.0 + 0.03 * Re + 0.48 * np.sqrt(Re)))
+        + 0.1 * Mv**2
+        + 0.2 * Mv**8
+    ) + (1.0 - np.exp(-Mv / Re)) * 0.6 * Mv
+
+    C175 = (
+        0.9 + 0.34 / (1.75**2) + 1.86 * np.sqrt(1.75 / Re) * (2.0 + (2.0 / S**2 + 1.058 * np.sqrt(Tratio) / S - 1.0 / S**4))
+    ) / (1.0 + 1.86 * np.sqrt(1.75 / Re))
+    C100 = 24.0 * (
+        Re + S * (4.33 + ((3.65 - 1.53 * Tratio) / (1.0 + 0.353 * Tratio)) * np.exp(-0.0247 * Re / S))
+    ) ** -1 + np.exp(-0.5 / np.sqrt(Re)) * (
+        ((4.5 + 0.38 * (0.3 * Re + 0.48 * np.sqrt(Re))) / (1.0 + 0.03 * Re + 0.48 * np.sqrt(Re)))
+        + 0.1 * Mv**2
+        + 0.2**8
+    ) + (1.0 - np.exp(-1.0 / Re)) * 0.6
+    cd_mid = C100 + (4.0 / 3.0) * (Mv - 1.0) * (C175 - C100)
+
+    cd_hi = (
+        0.9 + 0.34 / np.maximum(M_safe**2, SMALL)
+        + 1.86 * np.sqrt(M_safe / Re) * (2.0 + (2.0 / S**2 + 1.058 * np.sqrt(Tratio) / S - 1.0 / S**4))
+    ) / (1.0 + 1.86 * np.sqrt(M_safe / Re))
+
+    cd_lm = _compact_log_linear_blend(cd_lo, cd_mid, M_safe, x0=1.0, delta_log10=m1_delta_log10)
+    cd = _compact_log_linear_blend(cd_lm, cd_hi, M_safe, x0=1.75, delta_log10=m175_delta_log10)
+    cd = np.maximum(np.where(np.isfinite(cd), cd, SMALL), SMALL)
+    return cd.item() if cd.shape == () else cd
 
 
 def SpeedRatio(M, gamma):
@@ -241,6 +290,28 @@ def SpeedRatio(M, gamma):
     M = np.asarray(M, dtype=float)
     gamma = np.asarray(gamma, dtype=float)
     return M * np.sqrt(np.maximum(gamma, SMALL) / 2.0)
+
+def _smooth_blend(low_val, high_val, x, x0, width):
+    """
+    Smoothly blend low/high branch values around x0 using tanh weight.
+    """
+    w = 0.5 * (1.0 + np.tanh((x - x0) / max(width, SMALL)))
+    return (1.0 - w) * low_val + w * high_val
+
+def _compact_log_linear_blend(low_val, high_val, x, x0, delta_log10):
+    """
+    Compact linear blend in log10-space:
+    - 100% low branch for x <= x0/10^delta
+    - 100% high branch for x >= x0*10^delta
+    - linear blend in-between
+    """
+    x = np.asarray(x, dtype=float)
+    lx = np.log10(np.maximum(x, SMALL))
+    l0 = np.log10(max(float(x0), SMALL))
+    dl = max(float(delta_log10), SMALL)
+    t = (lx - (l0 - dl)) / (2.0 * dl)
+    w = np.clip(t, 0.0, 1.0)
+    return (1.0 - w) * low_val + w * high_val
 
 
 def Knudsen(ReyN, M, gamma=None, T_atmos=288.16, method="mach_re", species_number_density=None):
@@ -287,21 +358,17 @@ def DragCoeffAllRegime(ReyN, M, T=288.16, TW=288.16, kn_method="mach_re", gamma=
     Kn = Knudsen(Re, M, gamma=gamma, method=kn_method)
 
     # Branch 1: compression-dominated (Re > 45)
-    CM = np.where(
-        M < 1.5,
-        1.65 + 0.65 * np.tanh(4.0 * M - 3.4),
-        2.18 - 0.13 * np.tanh(0.9 * M - 2.7),
-    )
-    GM = np.where(
-        M < 0.8,
-        166.0 * M**3 + 3.29 * M**2 - 10.9 * M + 20.0,
-        5.0 + 40.0 * M_safe**(-3),
-    )
-    HM = np.where(
-        M < 1.0,
-        0.0239 * M**3 + 0.212 * M**2 - 0.074 * M + 1.0,
-        0.93 + 1.0 / (3.5 + M**5),
-    )
+    CM_lo = 1.65 + 0.65 * np.tanh(4.0 * M - 3.4)
+    CM_hi = 2.18 - 0.13 * np.tanh(0.9 * M - 2.7)
+    CM = _smooth_blend(CM_lo, CM_hi, M, x0=1.5, width=0.05)
+
+    GM_lo = 166.0 * M**3 + 3.29 * M**2 - 10.9 * M + 20.0
+    GM_hi = 5.0 + 40.0 * M_safe**(-3)
+    GM = _smooth_blend(GM_lo, GM_hi, M, x0=0.8, width=0.04)
+
+    HM_lo = 0.0239 * M**3 + 0.212 * M**2 - 0.074 * M + 1.0
+    HM_hi = 0.93 + 1.0 / (3.5 + M**5)
+    HM = _smooth_blend(HM_lo, HM_hi, M, x0=1.0, width=0.04)
     Cd_comp = (24.0 / Re) * (1.0 + 0.15 * Re**0.687) * HM + (
         0.42 * CM
     ) / (1.0 + 42500.0 / (Re ** (1.16 * CM)) + GM / (Re**0.5))
@@ -318,27 +385,69 @@ def DragCoeffAllRegime(ReyN, M, T=288.16, TW=288.16, kn_method="mach_re", gamma=
         + 2.0 / (3.0 * s_safe) * np.sqrt(np.pi)
     )
 
-    JM = np.where(
-        M <= 1.0,
-        2.26 - 0.1 / M_safe + 0.14 / (M_safe**3),
-        1.6 + 0.25 / M_safe + 0.11 / (M_safe**2) + 0.44 / (M_safe**3),
-    )
+    JM_lo = 2.26 - 0.1 / M_safe + 0.14 / (M_safe**3)
+    JM_hi = 1.6 + 0.25 / M_safe + 0.11 / (M_safe**2) + 0.44 / (M_safe**3)
+    JM = _smooth_blend(JM_lo, JM_hi, M, x0=1.0, width=0.04)
     Cd_fm_re = Cd_fm / (1.0 + ((Cd_fm / np.maximum(JM, SMALL)) - 1.0) * np.sqrt(Re / 45.0))
     Cd_rare = (Cd_kn_re + M**4 * Cd_fm_re) / (1.0 + M**4)
 
-    Cd_all = np.where(Re > 45.0, Cd_comp, Cd_rare)
+    # Smooth transition around Re=45 to avoid a hard regime discontinuity.
+    # Blend band is defined in log(Re) space for scale invariance.
+    Re0 = 45.0
+    blend_halfwidth_log10 = 0.075  # ~ +/-18% around Re0
+    x = (np.log10(Re) - np.log10(Re0)) / blend_halfwidth_log10
+    w = 0.5 * (1.0 + np.tanh(x))  # 0->rare branch, 1->compression branch
+
+    Cd_all = (1.0 - w) * Cd_rare + w * Cd_comp
     Cd_all = np.maximum(np.where(np.isfinite(Cd_all), Cd_all, SMALL), SMALL)
     return Cd_all.item() if Cd_all.shape == () else Cd_all
 
 
-def DragCoeff(ReyN, M, T=288.16, TW=288.16, model="legacy", kn_method="mach_re", gamma=None):
+def DragCoeff(
+    ReyN,
+    M,
+    T=288.16,
+    TW=288.16,
+    model="legacy",
+    kn_method="mach_re",
+    gamma=None,
+    legacy_smooth=False,
+    legacy_m1_delta_log10=0.03,
+    legacy_m175_delta_log10=0.05,
+    legacy_m1_width=None,
+    legacy_m175_width=None,
+):
     """
     Backward-compatible drag coefficient API.
     Default model is legacy and preserves old behavior.
     """
+    # Backward-compatible aliases from earlier smoothing parameter names.
+    if legacy_m1_width is not None:
+        legacy_m1_delta_log10 = legacy_m1_width
+    if legacy_m175_width is not None:
+        legacy_m175_delta_log10 = legacy_m175_width
+
     model_norm = str(model).strip().lower()
     if model_norm == "legacy":
-        return DragCoeffLegacy(ReyN, M, T=T, TW=TW)
+        return DragCoeffLegacy(
+            ReyN,
+            M,
+            T=T,
+            TW=TW,
+            smooth_transitions=legacy_smooth,
+            m1_delta_log10=legacy_m1_delta_log10,
+            m175_delta_log10=legacy_m175_delta_log10,
+        )
+    if model_norm in ("legacy_smooth", "legacy-smooth"):
+        return DragCoeffLegacy(
+            ReyN,
+            M,
+            T=T,
+            TW=TW,
+            smooth_transitions=True,
+            m1_delta_log10=legacy_m1_delta_log10,
+            m175_delta_log10=legacy_m175_delta_log10,
+        )
     if model_norm in ("all_regime", "all-regime", "rarefaction", "rarefaction_aware"):
         return DragCoeffAllRegime(ReyN, M, T=T, TW=TW, kn_method=kn_method, gamma=gamma)
     raise ValueError(f"Unsupported drag model '{model}'. Use 'legacy' or 'all_regime'.")
