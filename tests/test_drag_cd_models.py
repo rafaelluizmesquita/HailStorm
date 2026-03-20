@@ -10,12 +10,12 @@ from src.drag import (
 )
 
 
-def test_dragcoeff_default_is_legacy():
+def test_dragcoeff_default_is_all_regime():
     Re = np.array([0.5, 5.0, 50.0, 500.0, 5e4])
     M = np.array([0.2, 0.8, 1.0, 1.8, 3.0])
     cd_default = DragCoeff(Re, M)
-    cd_legacy = DragCoeffLegacy(Re, M)
-    assert np.allclose(cd_default, cd_legacy, rtol=1e-12, atol=1e-12)
+    cd_all = DragCoeffAllRegime(Re, M)
+    assert np.allclose(cd_default, cd_all, rtol=1e-12, atol=1e-12)
 
 
 def test_all_regime_cd_is_finite_positive():

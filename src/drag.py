@@ -408,7 +408,7 @@ def DragCoeff(
     M,
     T=288.16,
     TW=288.16,
-    model="legacy",
+    model="all_regime",
     kn_method="mach_re",
     gamma=None,
     legacy_smooth=False,
@@ -418,8 +418,8 @@ def DragCoeff(
     legacy_m175_width=None,
 ):
     """
-    Backward-compatible drag coefficient API.
-    Default model is legacy and preserves old behavior.
+    Drag coefficient API with selectable model.
+    Default model is all_regime; legacy remains available.
     """
     # Backward-compatible aliases from earlier smoothing parameter names.
     if legacy_m1_width is not None:
@@ -502,7 +502,26 @@ def dragforce_vector(rho_atmos,A,Cd,vvec_rel):
     return -rho_atmos*A*Cd*vecmag(vvec_rel)*vvec_rel/2
 
 
-def calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,rho_atmos,T_atmos,T_sphere,v_neutr,sphere, Cd_modified = False):
+def calculate_dragaccel_vector(
+    T,
+    r,
+    t,
+    p,
+    rdot,
+    tdot,
+    pdot,
+    rho_atmos,
+    T_atmos,
+    T_sphere,
+    v_neutr,
+    sphere,
+    Cd_modified=False,
+    drag_model="all_regime",
+    return_drag_diagnostics=False,
+    kn_method="mach_re",
+    gamma=None,
+    species_number_density=None,
+):
     """
     INPUTS
     ============================
@@ -539,9 +558,18 @@ def calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,rho_atmos,T_atmos,T_sphere
     ReyN = Reynolds(rho_atmos,speedrel,sphere['d'],T_atmos)
     Ma = Mach(speedrel,T_atmos)
 
-    Cd = DragCoeff(ReyN,Ma,
-                   T=T_atmos,
-                   TW=T_sphere)
+    if gamma is None and species_number_density is not None:
+        gamma = gamma_mixture_from_species(species_number_density)
+
+    Cd = DragCoeff(
+        ReyN,
+        Ma,
+        T=T_atmos,
+        TW=T_sphere,
+        model=drag_model,
+        kn_method=kn_method,
+        gamma=gamma,
+    )
 
     if Cd_modified:
         nCd = np.size(Cd)
@@ -551,4 +579,16 @@ def calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,rho_atmos,T_atmos,T_sphere
 
     a_drag_vec = dragforce_vector(rho_atmos,sphere['A'],Cd,vvec_rel)/sphere['mass']
 
-    return a_drag_vec.ravel()
+    if not return_drag_diagnostics:
+        return a_drag_vec.ravel()
+
+    kn = Knudsen(ReyN, Ma, gamma=gamma, T_atmos=T_atmos, method=kn_method)
+    diag = {
+        "drag_model": str(drag_model),
+        "Re": np.asarray(ReyN).squeeze(),
+        "Mach": np.asarray(Ma).squeeze(),
+        "Kn": np.asarray(kn).squeeze(),
+        "gamma": np.asarray(gamma if gamma is not None else gammaratio_dryair(T_atmos)).squeeze(),
+        "Cd": np.asarray(Cd).squeeze(),
+    }
+    return a_drag_vec.ravel(), diag
