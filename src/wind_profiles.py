@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+import re
 
 import numpy as np
 import pandas as pd
@@ -26,6 +27,20 @@ def _safe_float_from_line(line: str) -> float | None:
         return float(token)
     except Exception:
         return None
+
+
+def _normalize_tma_column_name(token: str) -> str:
+    token_norm = token.strip().strip("#").upper()
+    if token_norm.startswith("ALT"):
+        return "ALT"
+    if token_norm.startswith("U(") or token_norm == "U":
+        return "U"
+    if token_norm.startswith("V(") or token_norm == "V":
+        return "V"
+    if token_norm.startswith("W(") or token_norm == "W":
+        return "W"
+    token_norm = re.sub(r"[^A-Z0-9]+", "_", token_norm).strip("_")
+    return token_norm or "EXTRA"
 
 
 def _read_tma_vel_profile(path: str | Path, sentinel: float = -9999.0) -> tuple[TMAProfileMeta, pd.DataFrame]:
@@ -57,8 +72,17 @@ def _read_tma_vel_profile(path: str | Path, sentinel: float = -9999.0) -> tuple[
     if header_idx is None:
         raise ValueError(f"Could not find data header in .vel file: {p}")
 
+    header_tokens = lines[header_idx].strip().split()
+    columns = []
+    seen = {}
+    for token in header_tokens:
+        col = _normalize_tma_column_name(token)
+        count = seen.get(col, 0)
+        seen[col] = count + 1
+        columns.append(col if count == 0 else f"{col}_{count + 1}")
+
     # Parse table rows: first three columns are altitude, u, v.
-    records: list[tuple[float, float, float]] = []
+    records: list[list[float]] = []
     for line in lines[header_idx + 1 :]:
         stripped = line.strip()
         if not stripped:
@@ -67,19 +91,21 @@ def _read_tma_vel_profile(path: str | Path, sentinel: float = -9999.0) -> tuple[
         if len(parts) < 3:
             continue
         try:
-            alt = float(parts[0])
-            u = float(parts[1])
-            v = float(parts[2])
+            values = [float(part) for part in parts[: len(columns)]]
         except Exception:
             continue
+        alt, u, v = values[0], values[1], values[2]
         if alt == sentinel or u == sentinel or v == sentinel:
             continue
-        records.append((alt, u, v))
+        if len(values) < len(columns):
+            values.extend([np.nan] * (len(columns) - len(values)))
+        records.append(values)
 
     if not records:
         raise ValueError(f"No valid profile rows found in .vel file: {p}")
 
-    df = pd.DataFrame(records, columns=["ALT", "U", "V"]).sort_values("ALT").reset_index(drop=True)
+    df = pd.DataFrame(records, columns=columns).replace(sentinel, np.nan)
+    df = df.sort_values("ALT").reset_index(drop=True)
     meta = TMAProfileMeta(
         site=site,
         local_date=local_date,
@@ -141,16 +167,18 @@ def build_winds_dictionary_from_tma_vel(
     """
     meta, df = _read_tma_vel_profile(path)
 
+    w_fallback = _parameterize_w_from_shear(
+        alt_km=df["ALT"].to_numpy(dtype=float),
+        u=df["U"].to_numpy(dtype=float),
+        v=df["V"].to_numpy(dtype=float),
+        max_w_m_s=max_w_m_s,
+    )
     if w_column is not None and w_column in df.columns:
-        w = df[w_column].to_numpy(dtype=float)
+        w_series = df[w_column].astype(float)
+        w = np.where(np.isfinite(w_series.to_numpy(dtype=float)), w_series.to_numpy(dtype=float), w_fallback)
     else:
         # Typical .vel files do not include W; parameterize from shears.
-        w = _parameterize_w_from_shear(
-            alt_km=df["ALT"].to_numpy(dtype=float),
-            u=df["U"].to_numpy(dtype=float),
-            v=df["V"].to_numpy(dtype=float),
-            max_w_m_s=max_w_m_s,
-        )
+        w = w_fallback
     df["W"] = w
 
     return {
