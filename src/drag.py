@@ -134,11 +134,15 @@ def Reynolds(rho_atmos,speedrel,d,T_atmos):
     ReyN        : Reynolds number
     """
 
+    T_safe = max(np.abs(float(T_atmos)), SMALL)
+    d_safe = max(np.abs(float(d)), SMALL)
+    speed_safe = np.abs(float(speedrel))
+    rho_safe = np.abs(float(rho_atmos))
 
-    mu = 1.458e-6 * T_atmos**(1.5)/(T_atmos+110.4) #dynamic viscosity
-    ReyN = rho_atmos * speedrel * d / mu
+    mu = 1.458e-6 * T_safe**(1.5)/(T_safe+110.4) #dynamic viscosity
+    ReyN = rho_safe * speed_safe * d_safe / max(mu, SMALL)
 
-    return ReyN+SMALL
+    return max(ReyN, SMALL)
 
 
 def Mach(speedrel, T_atmos, gamma=None, Mmix=None, species_number_density=None):
@@ -176,31 +180,40 @@ def _dragcoeff_legacy_scalar(ReyN, M, T=288.16, TW=288.16):
     """
     Scalar legacy drag coefficient implementation preserved verbatim.
     """
+    Re = max(np.abs(float(ReyN)), SMALL)
+    M = max(np.abs(float(M)), SMALL)
+    T = max(np.abs(float(T)), SMALL)
+    TW = max(np.abs(float(TW)), SMALL)
+
     A0,A1,A2,A3,A4,A5 = 1.371,2.460e-4,-6.436e-7,5.2e-10,-1.796e-13,2.182e-17
 
     gamma = A0+A1*T+A2*T**2.+A3*T**3.+A4*T**4.+A5*T**5.
+    gamma = max(gamma, SMALL)
 
     S = M*(gamma/2)**.5
-    CD = np.array(np.shape(ReyN))
+    S = max(S, SMALL)
+    CD = SMALL
 
     Tratio = TW/T
 
     if M <= 1.:
-        CD = 24.*(ReyN +S*(4.33+((3.65-1.53*Tratio)/(1+0.353*Tratio))*np.exp(-.0247*ReyN/S)))**-1 +\
-        np.exp(-0.5*M/(ReyN**.5))*(((4.5+0.38*(0.3*ReyN+0.48*ReyN**.5))/(1+0.03*ReyN+0.48*ReyN**.5))+\
-        0.1*M**2.+0.2*M**8.)+(1-np.exp(-M/ReyN))*0.6*M
+        CD = 24.*(Re +S*(4.33+((3.65-1.53*Tratio)/(1+0.353*Tratio))*np.exp(-.0247*Re/S)))**-1 +\
+        np.exp(-0.5*M/(Re**.5))*(((4.5+0.38*(0.3*Re+0.48*Re**.5))/(1+0.03*Re+0.48*Re**.5))+\
+        0.1*M**2.+0.2*M**8.)+(1-np.exp(-M/Re))*0.6*M
     elif M>1 and M<1.75:
-        C175 = (0.9+0.34/(1.75**2) +1.86*((1.75/ReyN)**.5)*(2+(2./S**2. +\
-                         1.058*((Tratio)**.5)/S - 1./(S**4))))/(1+1.86*(1.75/ReyN)**.5)
-        C100 = 24.*(ReyN +S*(4.33+((3.65-1.53*Tratio)/(1+0.353*Tratio))*np.exp(-.0247*ReyN/S)))**-1 +\
-        np.exp(-0.5/(ReyN**.5))*(((4.5+0.38*(0.3*ReyN+0.48*ReyN**.5))/(1+0.03*ReyN+0.48*ReyN**.5))+\
-        0.1*M**2.+0.2**8.)+(1-np.exp(-1./ReyN))*0.6
+        C175 = (0.9+0.34/(1.75**2) +1.86*((1.75/Re)**.5)*(2+(2./S**2. +\
+                         1.058*((Tratio)**.5)/S - 1./(S**4))))/(1+1.86*(1.75/Re)**.5)
+        C100 = 24.*(Re +S*(4.33+((3.65-1.53*Tratio)/(1+0.353*Tratio))*np.exp(-.0247*Re/S)))**-1 +\
+        np.exp(-0.5/(Re**.5))*(((4.5+0.38*(0.3*Re+0.48*Re**.5))/(1+0.03*Re+0.48*Re**.5))+\
+        0.1*M**2.+0.2**8.)+(1-np.exp(-1./Re))*0.6
         CD = C100 + (4./3.)*(M-1.)*(C175-C100)
     else:
-        CD = (0.9+0.34/(M**2) +1.86*((M/ReyN)**.5)*(2+(2./S**2. + 1.058*((Tratio)**.5)/S -\
-            1./(S**4))))/(1+1.86*(M/ReyN)**.5)
+        CD = (0.9+0.34/(M**2) +1.86*((M/Re)**.5)*(2+(2./S**2. + 1.058*((Tratio)**.5)/S -\
+            1./(S**4))))/(1+1.86*(M/Re)**.5)
 
-    return CD
+    if not np.isfinite(CD):
+        return SMALL
+    return max(float(np.real(CD)), SMALL)
 
 
 def DragCoeffLegacy(
@@ -556,10 +569,13 @@ def calculate_dragaccel_vector(
 
     # Get Reynolds, Mach, drag coeff
     ReyN = Reynolds(rho_atmos,speedrel,sphere['d'],T_atmos)
-    Ma = Mach(speedrel,T_atmos)
-
-    if gamma is None and species_number_density is not None:
-        gamma = gamma_mixture_from_species(species_number_density)
+    mix_props = msis_species_to_mixture_properties(species_number_density) if species_number_density is not None else None
+    gamma_use = float(gamma) if gamma is not None else (mix_props["gamma_mix"] if mix_props is not None else None)
+    Mmix_use = mix_props["M_mix"] if mix_props is not None else None
+    if Mmix_use is not None:
+        Ma = Mach(speedrel, T_atmos, gamma=gamma_use, Mmix=Mmix_use)
+    else:
+        Ma = Mach(speedrel, T_atmos, gamma=gamma_use)
 
     Cd = DragCoeff(
         ReyN,
@@ -568,7 +584,7 @@ def calculate_dragaccel_vector(
         TW=T_sphere,
         model=drag_model,
         kn_method=kn_method,
-        gamma=gamma,
+        gamma=gamma_use,
     )
 
     if Cd_modified:
@@ -582,13 +598,14 @@ def calculate_dragaccel_vector(
     if not return_drag_diagnostics:
         return a_drag_vec.ravel()
 
-    kn = Knudsen(ReyN, Ma, gamma=gamma, T_atmos=T_atmos, method=kn_method)
+    gamma_diag = gamma_use if gamma_use is not None else gammaratio_dryair(T_atmos)
+    kn = Knudsen(ReyN, Ma, gamma=gamma_diag, T_atmos=T_atmos, method=kn_method)
     diag = {
         "drag_model": str(drag_model),
         "Re": np.asarray(ReyN).squeeze(),
         "Mach": np.asarray(Ma).squeeze(),
         "Kn": np.asarray(kn).squeeze(),
-        "gamma": np.asarray(gamma if gamma is not None else gammaratio_dryair(T_atmos)).squeeze(),
+        "gamma": np.asarray(gamma_diag).squeeze(),
         "Cd": np.asarray(Cd).squeeze(),
     }
     return a_drag_vec.ravel(), diag

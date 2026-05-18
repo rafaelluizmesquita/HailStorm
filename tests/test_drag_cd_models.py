@@ -1,10 +1,14 @@
+from datetime import datetime
+
 import numpy as np
+import warnings
 
 from src.drag import (
     DragCoeff,
     DragCoeffAllRegime,
     DragCoeffLegacy,
     Mach,
+    calculate_dragaccel_vector,
     compare_drag_models,
     gamma_mixture_from_species,
 )
@@ -100,3 +104,40 @@ def test_re45_transition_is_smooth():
     right = cd[i + 1]
     rel_jump = np.abs(right - left) / np.maximum(np.abs(cd[i]), 1e-13)
     assert rel_jump < 0.03
+
+
+def test_legacy_drag_returns_real_finite_positive_values():
+    Re = np.array([-1e-6, -1.0, 0.0, 1.0, 100.0, 1e6])
+    M = np.array([-0.5, 0.0, 0.5, 1.0, 2.0, 4.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cd = DragCoeffLegacy(Re, M, T=700.0, TW=900.0)
+    assert np.all(np.isfinite(cd))
+    assert np.all(np.isreal(cd))
+    assert np.all(cd > 0.0)
+
+
+def test_drag_diagnostics_use_composition_aware_mach():
+    common = dict(
+        T=datetime(2018, 1, 1),
+        r=6600e3,
+        t=np.deg2rad(30.0),
+        p=np.deg2rad(45.0),
+        rdot=-120.0,
+        tdot=0.0002,
+        pdot=0.0001,
+        rho_atmos=1e-6,
+        T_atmos=800.0,
+        T_sphere=800.0,
+        v_neutr=np.array([0.0, 0.0, 0.0]),
+        sphere={"A": np.pi * 0.5 ** 2, "d": 1.0, "mass": 1.0},
+        drag_model="all_regime",
+        return_drag_diagnostics=True,
+    )
+
+    _, diag_he = calculate_dragaccel_vector(species_number_density={"He": 1.0}, **common)
+    _, diag_n2 = calculate_dragaccel_vector(species_number_density={"N2": 1.0}, **common)
+
+    assert np.isfinite(diag_he["Mach"])
+    assert np.isfinite(diag_n2["Mach"])
+    assert not np.isclose(diag_he["Mach"], diag_n2["Mach"])
