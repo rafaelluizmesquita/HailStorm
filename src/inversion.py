@@ -702,19 +702,63 @@ def retrieve_profile_with_diagnostics(
     - local identifiability metrics from Jacobian SVD
     - sphere-pair temporal/spatial separation metrics
     """
+    rho_floor = max(float(rho_nonphysical_min), 1e-14)
+
+    def _linear_to_opt_rho(rho_value):
+        rho_value = float(rho_value)
+        if not np.isfinite(rho_value):
+            return np.nan
+        if use_log10_rho:
+            return float(np.log10(max(rho_value, rho_floor)))
+        return rho_value
+
+    def _opt_to_linear_rho(rho_value):
+        rho_value = float(rho_value)
+        if not np.isfinite(rho_value):
+            return np.nan
+        if use_log10_rho:
+            rho_linear = 10.0 ** rho_value
+            return float(rho_linear) if np.isfinite(rho_linear) else np.nan
+        return rho_value
+
+    def _resolve_linear_bounds(user_bounds):
+        if user_bounds is None:
+            return (rho_floor, np.inf)
+        low, high = tuple(user_bounds)
+        low = rho_floor if low is None else float(low)
+        high = np.inf if high is None else float(high)
+        low = max(low, rho_floor)
+        if np.isfinite(high) and high < low:
+            low, high = high, low
+            low = max(low, rho_floor)
+        return (low, high)
+
+    def _resolve_opt_bounds(linear_bounds):
+        low, high = linear_bounds
+        if not use_log10_rho:
+            return linear_bounds
+        high_opt = 0.0 if not np.isfinite(high) else float(np.log10(max(high, rho_floor)))
+        low_opt = float(np.log10(max(low, rho_floor)))
+        if high_opt < low_opt:
+            high_opt = low_opt
+        return (low_opt, high_opt)
+
     spheres = list(spheres)
-    if len(spheres) < 2:
-        raise ValueError("retrieve_profile_with_diagnostics currently requires at least two spheres.")
+    if len(spheres) != 2:
+        raise ValueError("retrieve_profile_with_diagnostics requires exactly two spheres.")
 
     if altitudes_km is None:
         altitudes_km = np.arange(300, 40, -1)
 
     ks = [float(k), 1.0 - float(k)]
     rows = []
-    default_rho0 = 0.0 if rho0_init is None else float(rho0_init)
+    default_rho0 = rho_floor if rho0_init is None else max(float(rho0_init), rho_floor)
     default_wU0 = (-40.0 if constornot == 'constant_winds' else 0.0) if wU0_init is None else float(wU0_init)
     rho0 = float(default_rho0)
     wU0 = float(default_wU0)
+    rho_linear_bounds = _resolve_linear_bounds(rho_bounds)
+    rho_opt_bounds = _resolve_opt_bounds(rho_linear_bounds)
+    wU_bounds_use = (-np.inf, np.inf) if wU_bounds is None else tuple(wU_bounds)
 
     def _nearest_alt_index(sph, wantalt):
         checkem = np.argsort(np.abs(sph.result['h_km'].values - wantalt))
@@ -730,42 +774,55 @@ def retrieve_profile_with_diagnostics(
             use_log10_rho=use_log10_rho,
             drag_model=drag_model,
         )
+
+        def _objective_penalty(x):
+            if np.ndim(x) == 0 or len(x) < 2:
+                return 1e30
+            rho_opt = float(x[0])
+            wU_opt = float(x[1])
+            if not np.isfinite(rho_opt) or not np.isfinite(wU_opt):
+                return 1e30
+            rho_linear = _opt_to_linear_rho(rho_opt)
+            if (not np.isfinite(rho_linear)) or (rho_linear <= rho_floor):
+                return 1e30
+            value = Jfull(np.asarray(x, dtype=float))
+            if not np.isfinite(value):
+                return 1e30
+            return float(value)
+
         rho_seed = rho0 if warm_start else default_rho0
         wU_seed = wU0 if warm_start else default_wU0
+        rho_seed_opt = _linear_to_opt_rho(rho_seed)
         if multistart_wU_guesses is None:
-            start_points = [np.array([rho_seed, wU_seed], dtype=float)]
+            start_points = [np.array([rho_seed_opt, wU_seed], dtype=float)]
         else:
             start_points = [
-                np.array([rho_seed, float(wu_guess)], dtype=float)
+                np.array([rho_seed_opt, float(wu_guess)], dtype=float)
                 for wu_guess in multistart_wU_guesses
             ]
 
         opt = None
         best_fun = np.inf
-        bounds = None
-        if (rho_bounds is not None) or (wU_bounds is not None):
-            rb = (-np.inf, np.inf) if rho_bounds is None else tuple(rho_bounds)
-            wb = (-np.inf, np.inf) if wU_bounds is None else tuple(wU_bounds)
-            bounds = [rb, wb]
-            # Keep all initial guesses inside bounds to avoid optimizer warning/pathology.
-            sp_clipped = []
-            for x0 in start_points:
-                x = np.array(x0, dtype=float)
-                x[0] = np.clip(x[0], rb[0], rb[1])
-                x[1] = np.clip(x[1], wb[0], wb[1])
-                sp_clipped.append(x)
-            start_points = sp_clipped
+        bounds = [rho_opt_bounds, wU_bounds_use]
+        sp_clipped = []
+        for x0 in start_points:
+            x = np.array(x0, dtype=float)
+            x[0] = np.clip(x[0], rho_opt_bounds[0], rho_opt_bounds[1])
+            x[1] = np.clip(x[1], wU_bounds_use[0], wU_bounds_use[1])
+            sp_clipped.append(x)
+        start_points = sp_clipped
 
-        pass_bounds = bounds is not None and str(method).lower() not in ("nelder-mead", "nm")
+        method_norm = str(method).lower()
+        effective_method = "Powell" if method_norm in ("nelder-mead", "nm") else method
         for x0 in start_points:
             opt_i = optimize.minimize(
-                Jfull,
+                _objective_penalty,
                 x0,
                 args=(),
-                method=method,
+                method=effective_method,
                 tol=tol,
                 options={'maxfev': int(maxfev)},
-                bounds=bounds if pass_bounds else None,
+                bounds=bounds,
             )
             fun_i = float(getattr(opt_i, "fun", np.inf))
             if np.isfinite(fun_i) and fun_i < best_fun:
@@ -775,33 +832,35 @@ def retrieve_profile_with_diagnostics(
         if opt is None:
             # Fall back to first start-point result if all objective values were non-finite.
             opt = optimize.minimize(
-                Jfull,
+                _objective_penalty,
                 start_points[0],
                 args=(),
-                method=method,
+                method=effective_method,
                 tol=tol,
                 options={'maxfev': int(maxfev)},
-                bounds=bounds if pass_bounds else None,
+                bounds=bounds,
             )
 
-        rho_sol = float(opt.x[0]) if np.size(opt.x) >= 1 else np.nan
+        rho_opt_sol = float(opt.x[0]) if np.size(opt.x) >= 1 else np.nan
         wU_sol = float(opt.x[1]) if np.size(opt.x) >= 2 else np.nan
-        if (rho_bounds is not None) and np.isfinite(rho_sol):
-            rho_sol = float(np.clip(rho_sol, rho_bounds[0], rho_bounds[1]))
-        if (wU_bounds is not None) and np.isfinite(wU_sol):
-            wU_sol = float(np.clip(wU_sol, wU_bounds[0], wU_bounds[1]))
+        rho_opt_sol = float(np.clip(rho_opt_sol, rho_opt_bounds[0], rho_opt_bounds[1])) if np.isfinite(rho_opt_sol) else np.nan
+        rho_sol = _opt_to_linear_rho(rho_opt_sol)
+        if np.isfinite(rho_sol):
+            rho_sol = float(np.clip(rho_sol, rho_linear_bounds[0], rho_linear_bounds[1]))
+        if np.isfinite(wU_sol):
+            wU_sol = float(np.clip(wU_sol, wU_bounds_use[0], wU_bounds_use[1]))
 
-        rho_at_bound = False
-        if (rho_bounds is not None) and np.isfinite(rho_sol):
-            rho_at_bound = bool(
-                np.isclose(rho_sol, rho_bounds[0], rtol=0.0, atol=1e-12)
-                or np.isclose(rho_sol, rho_bounds[1], rtol=0.0, atol=1e-12)
+        rho_at_bound = bool(
+            np.isfinite(rho_sol) and (
+                np.isclose(rho_sol, rho_linear_bounds[0], rtol=0.0, atol=1e-12)
+                or (np.isfinite(rho_linear_bounds[1]) and np.isclose(rho_sol, rho_linear_bounds[1], rtol=0.0, atol=1e-12))
             )
+        )
         wU_at_bound = False
-        if (wU_bounds is not None) and np.isfinite(wU_sol):
+        if np.isfinite(wU_sol):
             wU_at_bound = bool(
-                np.isclose(wU_sol, wU_bounds[0], rtol=0.0, atol=1e-9)
-                or np.isclose(wU_sol, wU_bounds[1], rtol=0.0, atol=1e-9)
+                np.isclose(wU_sol, wU_bounds_use[0], rtol=0.0, atol=1e-9)
+                or (np.isfinite(wU_bounds_use[1]) and np.isclose(wU_sol, wU_bounds_use[1], rtol=0.0, atol=1e-9))
             )
         if np.isfinite(rho_sol):
             rho0 = rho_sol
@@ -837,7 +896,7 @@ def retrieve_profile_with_diagnostics(
             "optimizer_nfev": int(getattr(opt, "nfev", -1)),
             "optimizer_njev": int(getattr(opt, "njev", -1)) if hasattr(opt, "njev") else -1,
             "objective_value": float(getattr(opt, "fun", np.nan)),
-            "nonphysical_rho_flag": bool((not np.isfinite(rho_sol)) or (rho_sol <= rho_nonphysical_min)),
+            "nonphysical_rho_flag": bool((not np.isfinite(rho_sol)) or (rho_sol <= rho_floor)),
             "near_singular_denominator_flag": bool(near_sing_0 or near_sing_1),
             "Au_s1": float(terms0['Au']),
             "Au_s2": float(terms1['Au']),
