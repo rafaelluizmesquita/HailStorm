@@ -23,6 +23,7 @@ p. 1312. doi: 10.3390/atmos11121312.
 import numpy as np
 import matplotlib.pyplot as plt
 import pandas as pd
+from time import perf_counter
 from scipy import optimize
 from .gravity_buoyancy import gravity_force, buoyancy_force
 from .drag import Reynolds, Mach, DragCoeff
@@ -689,6 +690,9 @@ def retrieve_profile_with_diagnostics(
     multistart_wU_guesses=None,
     rho_bounds=None,
     wU_bounds=None,
+    progress=False,
+    progress_every=25,
+    progress_label=None,
 ):
     """
     Retrieve (rho, wU) by altitude and emit scientific diagnostics per retrieval point.
@@ -749,6 +753,7 @@ def retrieve_profile_with_diagnostics(
 
     if altitudes_km is None:
         altitudes_km = np.arange(300, 40, -1)
+    altitudes_km = np.asarray(altitudes_km, dtype=float)
 
     ks = [float(k), 1.0 - float(k)]
     rows = []
@@ -764,7 +769,19 @@ def retrieve_profile_with_diagnostics(
         checkem = np.argsort(np.abs(sph.result['h_km'].values - wantalt))
         return int(checkem[0])
 
-    for wantalt in altitudes_km:
+    n_altitudes = int(len(altitudes_km))
+    progress_every = max(int(progress_every), 1)
+    label = "" if progress_label in (None, "") else f"{progress_label}: "
+    retrieval_t0 = perf_counter()
+
+    if progress:
+        print(
+            f"{label}starting retrieval across {n_altitudes} altitude levels "
+            f"({float(altitudes_km[0]):.1f} to {float(altitudes_km[-1]):.1f} km)"
+        )
+
+    for idx, wantalt in enumerate(altitudes_km, start=1):
+        alt_t0 = perf_counter()
         t_is = [_nearest_alt_index(sph, wantalt) for sph in spheres]
         Jfull = get_full_target_function(
             spheres,
@@ -914,6 +931,19 @@ def retrieve_profile_with_diagnostics(
         }
         row.update(sep)
         rows.append(row)
+
+        if progress and (
+            idx == 1
+            or idx == n_altitudes
+            or (idx % progress_every) == 0
+        ):
+            elapsed_alt = perf_counter() - alt_t0
+            elapsed_total = perf_counter() - retrieval_t0
+            print(
+                f"{label}retrieval {idx}/{n_altitudes}: alt={float(wantalt):.1f} km, "
+                f"nfev={row['optimizer_nfev']}, obj={row['objective_value']:.3e}, "
+                f"step={elapsed_alt:.1f}s, total={elapsed_total:.1f}s"
+            )
 
     return pd.DataFrame(rows)
 

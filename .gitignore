@@ -84,6 +84,7 @@ target/
 # Jupyter Notebook
 .ipynb_checkpoints
 notebooks/outputs/
+outputs/paper_figures/
 outputs/08_tma_batch_stats/per_profile/
 
 # IPython

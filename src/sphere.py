@@ -5,7 +5,7 @@ from scipy.signal import savgol_filter
 
 from .gravity_buoyancy import gravity_force,buoyancy_force
 from .drag import calculate_dragaccel_vector,Reynolds,Mach,DragCoeff
-from .atmosphere import atmos_model_rho_and_T, get_neutral_wind, use_constantwinds, get_atmos_model_with_profile
+from .atmosphere import atmos_model_rho_and_T, get_neutral_wind, use_constantwinds, get_atmos_model_with_profile, _atmos_backend_rho_and_T
 
 havepurehwmfunc = False
 try:
@@ -25,6 +25,46 @@ RE_m = RE*1000
 
 DEFAULT_TSTEP = 0.2
 DO_DEBUG_PRINT = False
+
+
+def _summarize_profile_source(profile_source):
+    summary = profile_source.attrs.get('source_summary')
+    if summary:
+        return str(summary)
+
+    parts = []
+    label = profile_source.attrs.get('source_label')
+    if label:
+        parts.append(str(label))
+
+    if 'ALT' in profile_source.columns and len(profile_source) > 0:
+        alt_vals = profile_source['ALT'].to_numpy(dtype=float)
+        parts.append(f"alt {np.nanmin(alt_vals):.1f}-{np.nanmax(alt_vals):.1f} km")
+
+    parts.append(f"{len(profile_source)} rows")
+    return ', '.join(parts)
+
+
+def _summarize_density_backend():
+    name = getattr(_atmos_backend_rho_and_T, '__name__', '').lower()
+    if 'msis' in name:
+        return 'MSIS density/temperature'
+    if 'dumb' in name:
+        return 'fallback density/temperature model'
+    return 'backend density/temperature model'
+
+
+def _summarize_profile_backend_usage(wind_profile_source, atmos_profile_source):
+    source_summary = _summarize_profile_source(wind_profile_source)
+    if isinstance(atmos_profile_source, pd.DataFrame):
+        return (
+            f"Using file-based winds and density from {source_summary}; "
+            f"blending to HWM winds and {_summarize_density_backend()} near/outside that altitude range"
+        )
+    return (
+        f"Using file-based winds from {source_summary}; "
+        f"blending to HWM winds near/outside that altitude range"
+    )
 
 class Spheresim(object):
 
@@ -47,7 +87,8 @@ class Spheresim(object):
                  sunlightparams=None,
                  forward_model = True,
                  Cd_modified = False,
-                 drag_model='all_regime'):
+                 drag_model='all_regime',
+                 verbose=True):
         """
         Simulate motion of a sphere in geocentric (r, theta, phi) coordinates, including centrifugal and Coriolis forces
 
@@ -85,14 +126,29 @@ class Spheresim(object):
         self.result = None      # This gets created after we call self.run()
         self.result_old = None      # This gets created after we call self.resample_result_and_calc__noisy_position()
         self._altfuncs = None
+        self._verbose = bool(verbose)
+
+        if neutralwindf_parmdict is None:
+            neutralwindf_parmdict = {}
+        if atmosmodelf_parmdict is None:
+            atmosmodelf_parmdict = {}
 
         if callable(use_neutralwindfunc):
-            print("Using custom neutral wind function ...")
+            if self._verbose:
+                print("Using custom neutral wind function ...")
             self._neutralwindf = use_neutralwindfunc
         elif (use_neutralwindfunc == 'constant_winds'):
             self._neutralwindf = use_constantwinds
         elif (use_neutralwindfunc == 'get_neutral_wind') or (use_neutralwindfunc is None):
-            print("Using HWM + Rafael's mods for neutral wind")
+            profile_source = neutralwindf_parmdict.get('ensamble')
+            atmos_profile_source = atmosmodelf_parmdict.get('ensamble')
+            if self._verbose:
+                if isinstance(profile_source, pd.DataFrame):
+                    print(_summarize_profile_backend_usage(profile_source, atmos_profile_source))
+                elif profile_source == "SS_HWM":
+                    print("Using SS_HWM profile-blended neutral wind")
+                else:
+                    print("Using HWM + Rafael's mods for neutral wind")
             self._neutralwindf = get_neutral_wind
         # if (use_neutralwindfunc == 'get_neutral_wind_purehwm') and havepurehwmfunc:
         #     print("Using pure HWM for neutral wind!")
@@ -110,10 +166,6 @@ class Spheresim(object):
         else:
             self._atmosmodelf = atmos_model_rho_and_T
 
-        if neutralwindf_parmdict is None:
-            neutralwindf_parmdict = {}
-        if atmosmodelf_parmdict is None:
-            atmosmodelf_parmdict = {}
         self._neutralwindf_parmdict = neutralwindf_parmdict
         self._atmosmodelf_parmdict = atmosmodelf_parmdict
 
@@ -140,15 +192,14 @@ class Spheresim(object):
         print("Spheresim.solve() is deprecated! Use Spheresim.run() instead")
         self.run()
 
-    def run(self):
+    def run(self, verbose=None):
+        verbose = self._verbose if verbose is None else bool(verbose)
 
         parm = self.initparms
         N = parm['nsteps']
         h = parm['tstep']
         min_gcaltitude_m = parm['min_gcaltitude_km']*1000
         get_debug = parm['get_debug_vars']
-
-        print(self._neutralwindf_parmdict)
 
         get_neutral_windf = lambda T,h_km,gdlat,glon: self._neutralwindf(T,h_km,gdlat,glon,**self._neutralwindf_parmdict)
         get_atmos_modelf = lambda T,h_km,gdlat,glon: self._atmosmodelf(T,h_km,gdlat,glon,**self._atmosmodelf_parmdict)
@@ -211,7 +262,7 @@ class Spheresim(object):
         i = 0
         while i < (N-1):
 
-            if (i % 100) == 0:
+            if verbose and (i % 100) == 0:
                 print(f"i = {i}, t = {i*h}")
 
             T = datetimes[i]
@@ -365,7 +416,8 @@ class Spheresim(object):
 
             if rarr[i+1] <= (RE_m+min_gcaltitude_m):
                 # print(f"Crashed into earth {dtsec-DeltaTs[0]:10.2f} s after ejection!")
-                print(f"Reached {min_gcaltitude_m/1000:.1f}-km altitude {dtsec-DeltaTs[0]:10.2f} s after ejection!")
+                if verbose:
+                    print(f"Reached {min_gcaltitude_m/1000:.1f}-km altitude {dtsec-DeltaTs[0]:10.2f} s after ejection!")
 
                 break
 
@@ -488,9 +540,10 @@ class Spheresim(object):
         kmtraveled = np.sum(np.sqrt(np.diff(x)**2+np.diff(y)**2+np.diff(z)**2))/1000
         avgspeed = kmtraveled/(tstop-parm['tstart'])
 
-        print(f"Flight time      : {tstop-parm['tstart']:10.2f} s")
-        print(f"Distance traveled: {kmtraveled:10.2f} km")
-        print(f"Average speed    : {avgspeed:10.4f} km/s")
+        if verbose:
+            print(f"Flight time      : {tstop-parm['tstart']:10.2f} s")
+            print(f"Distance traveled: {kmtraveled:10.2f} km")
+            print(f"Average speed    : {avgspeed:10.4f} km/s")
 
     def get_geod_velocity_vec(self):
 
