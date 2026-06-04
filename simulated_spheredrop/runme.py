@@ -1,12 +1,25 @@
 import numpy as np
 from datetime import datetime,timedelta
 
-from gravity_buoyancy import gravity_and_buoyancy_force
-from drag import calculate_dragaccel_vector
-from atmosphere import atmos_model_rho_and_T
-from sphere import calculate_sphere_temperature
-
-from constants import RE,Omega
+try:
+    from src.gravity_buoyancy import gravity_and_buoyancy_force
+    from src.drag import calculate_dragaccel_vector
+    from src.atmosphere import atmos_model_rho_and_T
+    from src.sphere import calculate_sphere_temperature
+    from src.constants import RE,Omega
+except Exception:
+    try:
+        from hailstorm.src.gravity_buoyancy import gravity_and_buoyancy_force
+        from hailstorm.src.drag import calculate_dragaccel_vector
+        from hailstorm.src.atmosphere import atmos_model_rho_and_T
+        from hailstorm.src.sphere import calculate_sphere_temperature
+        from hailstorm.src.constants import RE,Omega
+    except Exception:
+        from HailStorm.src.gravity_buoyancy import gravity_and_buoyancy_force
+        from HailStorm.src.drag import calculate_dragaccel_vector
+        from HailStorm.src.atmosphere import atmos_model_rho_and_T
+        from HailStorm.src.sphere import calculate_sphere_temperature
+        from HailStorm.src.constants import RE,Omega
 RE_m = RE*1000
 
 # Omega = 0.
@@ -37,6 +50,7 @@ vr0,vt0,vp0 = 0,-1000,0         # m/s
 # Sphere properties
 sphere = dict(M = 1, # kg
               radius = .1)#m
+sphere['mass'] = sphere['M']
 sphere['V'] = 4/3*np.pi*sphere['radius']**3 # m^3
 sphere['A'] = np.pi*sphere['radius']**2 # m^2
 sphere['d'] = sphere['radius']*2
@@ -188,7 +202,7 @@ def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
 
     ####################
     # Gravity and buoyancy force
-    a_gravandbuoyancy_r = gravity_and_buoyancy_force(h_km,rho_atmos,sphere)/sphere['M']
+    a_gravandbuoyancy_r = gravity_and_buoyancy_force(r,rho_atmos,sphere)/sphere['mass']
 
     ####################
     # Drag force

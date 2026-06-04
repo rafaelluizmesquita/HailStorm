@@ -1,0 +1,28 @@
+India (Thumba)                                                        
+1968  3 30       # Date yyyy mm dd (local date)                       
+1855             # Local time (hhmm)                                  
+1968  3 30       # Date yyyy mm dd (UT)                               
+1325             # Universal time (hhmm)                              
+ +77.0000        # Longitude - decimal degrees (positive east)        
+  +8.5000        # Latitude - decimal degrees (positive north)        
+Alt(km)   u(m/s)    v(m/s)                                            
+      90.0       7.3      21.1
+      90.5       6.0      17.7
+      91.0       4.8      14.2
+      91.5       3.6      10.7
+      92.0       2.4       7.3
+      92.5       1.1       3.8
+      93.0      -0.1       0.3
+      93.5      -1.3      -3.1
+      94.0      -2.5      -6.5
+      94.5      -3.4      -8.4
+      95.0      -4.0      -9.7
+      95.5      -4.7     -11.1
+      96.0      -5.4     -12.4
+      96.5      -6.1     -13.7
+      97.0      -6.8     -15.1
+      97.5      -7.5     -16.4
+      98.0      -8.2     -17.8
+      98.5      -8.9     -19.1
+      99.0      -9.6     -20.4
+   -9999.0   -9999.0   -9999.0

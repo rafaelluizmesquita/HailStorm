@@ -1,0 +1,23 @@
+Eglin AFB                                                             
+1960  8 16       # Date yyyy mm dd (local date)                       
+0440             # Local time (hhmm)                                  
+1960  8 16       # Date yyyy mm dd (UT)                               
+1040             # Universal time (hhmm)                              
+ -86.7000        # Longitude - decimal degrees (positive east)        
+ +30.4000        # Latitude - decimal degrees (positive north)        
+Alt(km)   u(m/s)    v(m/s)                                            
+     102.5      83.7     -18.1                                        
+     103.0      68.8     -23.5                                        
+     103.5      52.9     -26.6                                        
+     104.0      38.5     -27.1                                        
+     104.5      23.2     -20.7                                        
+     105.0       9.0     -12.8                                        
+     105.5      -4.4      -3.2                                        
+     106.0      -6.6       7.5                                        
+     106.5      -4.2      20.3                                        
+     107.0      -3.0      31.0                                        
+     107.5      -3.3      35.4                                        
+     108.0      -5.0      35.7                                        
+     108.5      -7.0      35.8                                        
+     109.0      -9.0      35.9                                        
+   -9999.0   -9999.0   -9999.0                                        

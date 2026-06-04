@@ -59,7 +59,7 @@ try:
     import src.inversion
     importlib.reload(src.inversion)
     from src.inversion import get_sphere_target_vector, get_sphere_target_function, get_full_target_function, \
-        get_wind_measurements
+        get_wind_measurements, retrieve_profile_with_diagnostics, diagnostics_df_to_legacy_sphset
 except ImportError:
     # Handle ImportError or ModuleNotFoundError
     from HailStorm.src.sphere import Spheresim, Spherecluster, calc_noisy_position
@@ -67,7 +67,7 @@ except ImportError:
     import HailStorm.src.inversion
     importlib.reload(HailStorm.src.inversion)
     from HailStorm.src.inversion import get_sphere_target_vector, get_sphere_target_function, get_full_target_function, \
-        get_wind_measurements
+        get_wind_measurements, retrieve_profile_with_diagnostics, diagnostics_df_to_legacy_sphset
     
 def set_size(width, fraction=1):
     """Set figure dimensions to avoid scaling in LaTeX.
@@ -156,7 +156,16 @@ def get_now():
 def loadSpheres(z0,maxalt,upleg = True, plots = False,uncertainty_m = 10.,window_npts = 101,
                 ej_speed_km_s = .0025, useRam = True,samplingrate = 100,
                 constantOrNot = 'constant_winds', diags = False,landinglat = 67.53845,
-                ensambleq = False, datetime0 = datetime(2017,3,2,5,47,0)):
+                ensambleq = False, datetime0 = datetime(2017,3,2,5,47,0),
+                drag_model='all_regime',
+                differentiation_method='gradient',
+                noise_model='ar1',
+                noise_ar1_phi=0.95,
+                anisotropy_xyz=(1.0, 1.0, 1.0),
+                dropout_windows=None,
+                timestamp_jitter_std_s=0.0,
+                sphere_mass_scale=1.0,
+                sphere_radius_scale=1.0):
 
     lataltc,latlonc,rlat,rlon,ralt,fitlat,fitlon,fitalt = ramSpheres(z0,maxalt,landinglat = landinglat,
                                                                      upleg = upleg, plots = plots)
@@ -209,6 +218,9 @@ def loadSpheres(z0,maxalt,upleg = True, plots = False,uncertainty_m = 10.,window
                     radius = .5),#m
                dict(M = 2., # kg
                     radius = .5)]
+    for sp in sphereprops:
+        sp['M'] = float(sp['M']) * float(sphere_mass_scale)
+        sp['radius'] = float(sp['radius']) * float(sphere_radius_scale)
 
     get_debug_vars = True
 
@@ -247,19 +259,32 @@ def loadSpheres(z0,maxalt,upleg = True, plots = False,uncertainty_m = 10.,window
                         min_gcaltitude_km = 10,
                         tend=tend,
                         use_neutralwindfunc=constantOrNot,#get_neutral_wind or constant_winds
+                        use_atmosmodelfunc='get_atmos_model_with_profile',
                         spheremass=sphereprop['M'],
                         sphereradius=sphereprop['radius'],
                         get_debug_vars=True,
-                        neutralwindf_parmdict=dict(ensamble = ensamble),
+                        neutralwindf_parmdict=dict(ensamble=ensamble, profile_blend_km=30.0),
+                        atmosmodelf_parmdict=dict(ensamble=ensamble, profile_blend_km=30.0),
                         forward_model = True,
-                        Cd_modified = True)
+                        Cd_modified = True,
+                        drag_model = drag_model)
         # Solve equations of motion
         sph.run()
         # Get noisy position,velocity, acceleration
 
         dt_new = 1./samplingrate #default sampling rate for the position is 300 Hz
 
-        sph.resample_result_and_calc_noisy_position(dt_new,window_npts,uncertainty_m=uncertainty_m)
+        sph.resample_result_and_calc_noisy_position(
+            dt_new,
+            window_npts,
+            uncertainty_m=uncertainty_m,
+            differentiation_method=differentiation_method,
+            noise_model=noise_model,
+            noise_ar1_phi=noise_ar1_phi,
+            anisotropy_xyz=anisotropy_xyz,
+            dropout_windows=dropout_windows,
+            timestamp_jitter_std_s=timestamp_jitter_std_s,
+        )
 
         sphs.append(sph)
     if diags:
@@ -296,7 +321,8 @@ def get_sph_set(df,
                maxalt=400.,  # km apogee altitude
                # upleg = True,  # to release in the upleg
                # plots = False,  # to make diagnostic plots
-               landinglat = 67.5):
+               landinglat = 67.5,
+               **load_kwargs):
 
     ensamble = df
     spheres = []
@@ -311,12 +337,70 @@ def get_sph_set(df,
         sphs = loadSpheres(z0, maxalt, upleg=True, plots=False, uncertainty_m=50., window_npts=101,
                            ej_speed_km_s=.0025, useRam=True, samplingrate=100,
                            constantOrNot='get_neutral_wind', diags=False, landinglat=landinglat,
-                           ensambleq=ensamble, datetime0=datetime(2018, 1, 26, 5, 49, 0))
+                           ensambleq=ensamble, datetime0=datetime(2018, 1, 26, 5, 49, 0),
+                           **load_kwargs)
 
         spheres.append(sphs)
     return np.array(spheres)
 
-def optimize_sphset(constornot, spheres):
+def optimize_sphset_with_diagnostics(constornot, spheres, drag_model='all_regime'):
+    """
+    Retrieval pipeline with per-altitude diagnostics.
+
+    Returns
+    -------
+    tuple
+        (legacy_sphset_array, diagnostics_dataframe)
+    """
+    sphset = []
+    diag_frames = []
+    spheres = np.array(spheres)
+    for i in range(np.shape(spheres)[0]):
+        try:
+            sph0 = spheres[i, 0]
+            sph1 = spheres[i, 1]
+        except:
+            sph0 = spheres[0]
+            sph1 = spheres[1]
+
+        diag_df = retrieve_profile_with_diagnostics(
+            [sph0, sph1],
+            constornot=constornot,
+            altitudes_km=np.arange(300, 40, -1),
+            k=0.5,
+            use_log10_rho=False,
+            method='Nelder-Mead',
+            tol=1e-3,
+            maxfev=10000,
+            drag_model=drag_model,
+        )
+        diag_df["release_idx"] = int(i)
+        diag_frames.append(diag_df)
+        sphset.append(diagnostics_df_to_legacy_sphset(diag_df))
+
+    return np.array(sphset), pd.concat(diag_frames, axis=0, ignore_index=True)
+
+
+def optimize_sphset(constornot, spheres, drag_model='all_regime'):
+    """
+    Legacy-compatible retrieval API. Returns only sphset array.
+    """
+    sphset, _ = optimize_sphset_with_diagnostics(constornot, spheres, drag_model=drag_model)
+    return sphset
+
+
+def optimize_sphset_diagnostics_only(constornot, spheres, drag_model='all_regime'):
+    """
+    Convenience API to access only diagnostics DataFrame.
+    """
+    _, diag_df = optimize_sphset_with_diagnostics(constornot, spheres, drag_model=drag_model)
+    return diag_df
+
+
+def _legacy_optimize_sphset_reference(constornot, spheres):
+    """
+    Preserved legacy implementation for reference and regression checks.
+    """
     sphset = []
     spheres = np.array(spheres)
     for i in range(np.shape(spheres)[0]):
@@ -356,7 +440,7 @@ def optimize_sphset(constornot, spheres):
         sphset.append(sphsetaux)
     return np.array(sphset)
 
-def get_output_df(samp_spheres,retr_spheres):
+def get_output_df(samp_spheres, retr_spheres, retr_diag_df=None):
 
     try:
         modelalt = np.array(samp_spheres[0, 1].result.h_km)
@@ -453,7 +537,39 @@ def get_output_df(samp_spheres,retr_spheres):
             model_griddata[var] = griddata(modelalt_short, original_data, retreZ, method='linear')
 
     # Convert to DataFrame
-    df_model_output = pd.DataFrame({var: model_griddata[var] for var in (retrieved_variables+variables)})
+    df_model_output = pd.DataFrame({var: model_griddata[var] for var in (retrieved_variables + variables)})
+
+    if retr_diag_df is not None and len(retr_diag_df) > 0:
+        diag_df = retr_diag_df.copy()
+        if "release_idx" in diag_df.columns:
+            diag_df = diag_df[diag_df["release_idx"] == 0].copy()
+        merge_cols = [
+            "alt_km",
+            "optimizer_success",
+            "optimizer_status",
+            "optimizer_message",
+            "optimizer_nfev",
+            "optimizer_njev",
+            "objective_value",
+            "nonphysical_rho_flag",
+            "near_singular_denominator_flag",
+            "Au_s1",
+            "Au_s2",
+            "condition_number",
+            "smallest_singular_value",
+            "conditioning_class",
+            "sample_t0_s",
+            "sample_t1_s",
+            "sample_dt_s",
+            "separation_3d_m",
+            "separation_horizontal_m",
+            "separation_vertical_m",
+        ]
+        keep_cols = [c for c in merge_cols if c in diag_df.columns]
+        if "alt_km" in keep_cols:
+            diag_df = diag_df[keep_cols].rename(columns={"alt_km": "retreZ"})
+            df_model_output = df_model_output.merge(diag_df, on="retreZ", how="left")
+
     return df_model_output
 
 if __name__ == "__main__":
@@ -503,10 +619,11 @@ if __name__ == "__main__":
             print(f"The file '{fulloutput}' Doesn't exist. Working on it!", flush = True)
             samp_spheres = get_sph_set(df = nth_df,altofrelease = alt_of_release,maxalt=max_alt)
             constornot = 'get_neutral_wind'
-            retr_spheres = optimize_sphset(constornot, samp_spheres)
+            retr_spheres, retr_diag_df = optimize_sphset_with_diagnostics(constornot, samp_spheres)
     
             df_model_output = get_output_df(samp_spheres=samp_spheres,
-                                        retr_spheres=retr_spheres)
+                                        retr_spheres=retr_spheres,
+                                        retr_diag_df=retr_diag_df)
 
             df_model_output.to_pickle(fulloutput)
             print(f'Done with {i}-th neutral wind profile from WX!',get_now(), flush = True)

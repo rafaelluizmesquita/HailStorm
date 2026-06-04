@@ -1,10 +1,11 @@
 import numpy as np
 from datetime import datetime,timedelta
 import pandas as pd
+from scipy.signal import savgol_filter
 
 from .gravity_buoyancy import gravity_force,buoyancy_force
 from .drag import calculate_dragaccel_vector,Reynolds,Mach,DragCoeff
-from .atmosphere import atmos_model_rho_and_T,get_neutral_wind, use_constantwinds
+from .atmosphere import atmos_model_rho_and_T, get_neutral_wind, use_constantwinds, get_atmos_model_with_profile, _atmos_backend_rho_and_T
 
 havepurehwmfunc = False
 try:
@@ -25,6 +26,46 @@ RE_m = RE*1000
 DEFAULT_TSTEP = 0.2
 DO_DEBUG_PRINT = False
 
+
+def _summarize_profile_source(profile_source):
+    summary = profile_source.attrs.get('source_summary')
+    if summary:
+        return str(summary)
+
+    parts = []
+    label = profile_source.attrs.get('source_label')
+    if label:
+        parts.append(str(label))
+
+    if 'ALT' in profile_source.columns and len(profile_source) > 0:
+        alt_vals = profile_source['ALT'].to_numpy(dtype=float)
+        parts.append(f"alt {np.nanmin(alt_vals):.1f}-{np.nanmax(alt_vals):.1f} km")
+
+    parts.append(f"{len(profile_source)} rows")
+    return ', '.join(parts)
+
+
+def _summarize_density_backend():
+    name = getattr(_atmos_backend_rho_and_T, '__name__', '').lower()
+    if 'msis' in name:
+        return 'MSIS density/temperature'
+    if 'dumb' in name:
+        return 'fallback density/temperature model'
+    return 'backend density/temperature model'
+
+
+def _summarize_profile_backend_usage(wind_profile_source, atmos_profile_source):
+    source_summary = _summarize_profile_source(wind_profile_source)
+    if isinstance(atmos_profile_source, pd.DataFrame):
+        return (
+            f"Using file-based winds and density from {source_summary}; "
+            f"blending to HWM winds and {_summarize_density_backend()} near/outside that altitude range"
+        )
+    return (
+        f"Using file-based winds from {source_summary}; "
+        f"blending to HWM winds near/outside that altitude range"
+    )
+
 class Spheresim(object):
 
     def __init__(self,alt_km0,gdlat0,glon0,
@@ -37,13 +78,17 @@ class Spheresim(object):
                  spheremass=0.28,  #
                  sphereradius=0.6,
                  use_neutralwindfunc='get_neutral_wind',
+                 use_atmosmodelfunc='atmos_model_rho_and_T',
                  # neutralwindf_parmdict=dict(scalingU = 2.05,scalingV = 1.25, scalingW = 0.005, k = 0.1),
-                 neutralwindf_parmdict=dict(),
+                 neutralwindf_parmdict=None,
+                 atmosmodelf_parmdict=None,
                  get_debug_vars=True,
                  HWMparams=None,
                  sunlightparams=None,
                  forward_model = True,
-                 Cd_modified = False):
+                 Cd_modified = False,
+                 drag_model='all_regime',
+                 verbose=True):
         """
         Simulate motion of a sphere in geocentric (r, theta, phi) coordinates, including centrifugal and Coriolis forces
 
@@ -81,14 +126,29 @@ class Spheresim(object):
         self.result = None      # This gets created after we call self.run()
         self.result_old = None      # This gets created after we call self.resample_result_and_calc__noisy_position()
         self._altfuncs = None
+        self._verbose = bool(verbose)
+
+        if neutralwindf_parmdict is None:
+            neutralwindf_parmdict = {}
+        if atmosmodelf_parmdict is None:
+            atmosmodelf_parmdict = {}
 
         if callable(use_neutralwindfunc):
-            print("Using custom neutral wind function ...")
+            if self._verbose:
+                print("Using custom neutral wind function ...")
             self._neutralwindf = use_neutralwindfunc
         elif (use_neutralwindfunc == 'constant_winds'):
             self._neutralwindf = use_constantwinds
         elif (use_neutralwindfunc == 'get_neutral_wind') or (use_neutralwindfunc is None):
-            print("Using HWM + Rafael's mods for neutral wind")
+            profile_source = neutralwindf_parmdict.get('ensamble')
+            atmos_profile_source = atmosmodelf_parmdict.get('ensamble')
+            if self._verbose:
+                if isinstance(profile_source, pd.DataFrame):
+                    print(_summarize_profile_backend_usage(profile_source, atmos_profile_source))
+                elif profile_source == "SS_HWM":
+                    print("Using SS_HWM profile-blended neutral wind")
+                else:
+                    print("Using HWM + Rafael's mods for neutral wind")
             self._neutralwindf = get_neutral_wind
         # if (use_neutralwindfunc == 'get_neutral_wind_purehwm') and havepurehwmfunc:
         #     print("Using pure HWM for neutral wind!")
@@ -97,7 +157,17 @@ class Spheresim(object):
         #     print("Using modified HWM for neutral wind!")
         # self._neutralwindf = get_neutral_wind
 
+        if callable(use_atmosmodelfunc):
+            self._atmosmodelf = use_atmosmodelfunc
+        elif (use_atmosmodelfunc == 'get_atmos_model_with_profile'):
+            self._atmosmodelf = get_atmos_model_with_profile
+        elif (use_atmosmodelfunc == 'atmos_model_rho_and_T') or (use_atmosmodelfunc is None):
+            self._atmosmodelf = atmos_model_rho_and_T
+        else:
+            self._atmosmodelf = atmos_model_rho_and_T
+
         self._neutralwindf_parmdict = neutralwindf_parmdict
+        self._atmosmodelf_parmdict = atmosmodelf_parmdict
 
 
         self.initparms = dict(alt_km=alt_km0,
@@ -113,15 +183,17 @@ class Spheresim(object):
                               sphere=sphere,
                               sunlightparams=sunlightparams,
                               get_debug_vars=get_debug_vars,
-                              forward_model = True,
-                              Cd_modified = Cd_modified)
+                              forward_model = forward_model,
+                              Cd_modified = Cd_modified,
+                              drag_model = drag_model)
 
     def solve(self):
 
         print("Spheresim.solve() is deprecated! Use Spheresim.run() instead")
         self.run()
 
-    def run(self):
+    def run(self, verbose=None):
+        verbose = self._verbose if verbose is None else bool(verbose)
 
         parm = self.initparms
         N = parm['nsteps']
@@ -129,9 +201,8 @@ class Spheresim(object):
         min_gcaltitude_m = parm['min_gcaltitude_km']*1000
         get_debug = parm['get_debug_vars']
 
-        print(self._neutralwindf_parmdict)
-
         get_neutral_windf = lambda T,h_km,gdlat,glon: self._neutralwindf(T,h_km,gdlat,glon,**self._neutralwindf_parmdict)
+        get_atmos_modelf = lambda T,h_km,gdlat,glon: self._atmosmodelf(T,h_km,gdlat,glon,**self._atmosmodelf_parmdict)
 
 
 
@@ -191,7 +262,7 @@ class Spheresim(object):
         i = 0
         while i < (N-1):
 
-            if (i % 100) == 0:
+            if verbose and (i % 100) == 0:
                 print(f"i = {i}, t = {i*h}")
 
             T = datetimes[i]
@@ -205,10 +276,12 @@ class Spheresim(object):
             rtpargs1 = (T,r,t,p,rdot,tdot,pdot)
 
             output1 = calculate_forces(*rtpargs1,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=get_debug,
                                        sunlightparams=parm['sunlightparams'],
-                                       Cd_modified=parm['Cd_modified'])#,
+                                       Cd_modified=parm['Cd_modified'],
+                                       drag_model=parm.get('drag_model', 'legacy'))#,
                                        # wind_func_parms = self._neutralwindf_parmdict)
             a_gravity_r1,a_buoyancy_r1,a_drag_vec1 = output1[0:3]
             a_drag_r1,a_drag_t1,a_drag_p1 = a_drag_vec1
@@ -238,10 +311,12 @@ class Spheresim(object):
                 print("rtpargs2:")
                 print(rtpargs2)
             output2 = calculate_forces(*rtpargs2,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=False,
                                        sunlightparams=parm['sunlightparams'],
-                                       Cd_modified=parm['Cd_modified'])
+                                       Cd_modified=parm['Cd_modified'],
+                                       drag_model=parm.get('drag_model', 'legacy'))
             #
             # output2 = calculate_forces(*rtpargs1,parm['sphere'],
             #                            get_neutral_windf,
@@ -269,10 +344,12 @@ class Spheresim(object):
                 print(rtpargs3)
 
             output3 = calculate_forces(*rtpargs3,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=False,
                                        sunlightparams=parm['sunlightparams'],
-                                       Cd_modified=parm['Cd_modified'])
+                                       Cd_modified=parm['Cd_modified'],
+                                       drag_model=parm.get('drag_model', 'legacy'))
 
             # output3 = calculate_forces(*rtpargs1,parm['sphere'],
             #                            get_neutral_windf,
@@ -301,10 +378,12 @@ class Spheresim(object):
                 print("rtpargs4:")
                 print(rtpargs4)
             output4 = calculate_forces(*rtpargs4,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=False,
                                        sunlightparams=parm['sunlightparams'],
-                                       Cd_modified=parm['Cd_modified'])
+                                       Cd_modified=parm['Cd_modified'],
+                                       drag_model=parm.get('drag_model', 'legacy'))
 
             # output4 = calculate_forces(*rtpargs1,parm['sphere'],
             #                            get_neutral_windf,
@@ -337,7 +416,8 @@ class Spheresim(object):
 
             if rarr[i+1] <= (RE_m+min_gcaltitude_m):
                 # print(f"Crashed into earth {dtsec-DeltaTs[0]:10.2f} s after ejection!")
-                print(f"Reached {min_gcaltitude_m/1000:.1f}-km altitude {dtsec-DeltaTs[0]:10.2f} s after ejection!")
+                if verbose:
+                    print(f"Reached {min_gcaltitude_m/1000:.1f}-km altitude {dtsec-DeltaTs[0]:10.2f} s after ejection!")
 
                 break
 
@@ -350,10 +430,12 @@ class Spheresim(object):
             rtpargsl = (datetimes[i],rarr[i],tarr[i],parr[i],rdotarr[i],tdotarr[i],pdotarr[i])
 
             outputl = calculate_forces(*rtpargsl,parm['sphere'],
+                                       get_atmos_modelf,
                                        get_neutral_windf,
                                        return_debug=get_debug,
                                        sunlightparams=parm['sunlightparams'],
-                                       Cd_modified=parm['Cd_modified'])
+                                       Cd_modified=parm['Cd_modified'],
+                                       drag_model=parm.get('drag_model', 'legacy'))
 
             # outputl = calculate_forces(*rtpargs1,parm['sphere'],
             #                            get_neutral_windf,
@@ -458,9 +540,10 @@ class Spheresim(object):
         kmtraveled = np.sum(np.sqrt(np.diff(x)**2+np.diff(y)**2+np.diff(z)**2))/1000
         avgspeed = kmtraveled/(tstop-parm['tstart'])
 
-        print(f"Flight time      : {tstop-parm['tstart']:10.2f} s")
-        print(f"Distance traveled: {kmtraveled:10.2f} km")
-        print(f"Average speed    : {avgspeed:10.4f} km/s")
+        if verbose:
+            print(f"Flight time      : {tstop-parm['tstart']:10.2f} s")
+            print(f"Distance traveled: {kmtraveled:10.2f} km")
+            print(f"Average speed    : {avgspeed:10.4f} km/s")
 
     def get_geod_velocity_vec(self):
 
@@ -617,7 +700,19 @@ class Spheresim(object):
     def resample_result_and_calc_noisy_position(self,
                                                 dt_new,
                                                 npts_avg,
-                                                uncertainty_m=1.):
+                                                uncertainty_m=1.,
+                                                differentiation_method='gradient',
+                                                noise_model='ar1',
+                                                noise_ar1_phi=0.95,
+                                                anisotropy_xyz=(1.0, 1.0, 1.0),
+                                                dropout_windows=None,
+                                                n_random_dropout_windows=0,
+                                                dropout_duration_s=(0.5, 3.0),
+                                                timestamp_jitter_std_s=0.0,
+                                                timestamp_jitter_apply_to_index=False,
+                                                savgol_window=11,
+                                                savgol_polyorder=3,
+                                                rolling_window=11):
         """Spheresim.resample_result_and_calc_noisy_position()
 
         Input
@@ -674,12 +769,13 @@ class Spheresim(object):
         # zh = zf(th)
         xh,yh,zh = res['xecef'].values,res['yecef'].values,res['zecef'].values
 
-        # Make random unit vectors
-        # nmeas = 1500
-        # uncertainty_m = 10.
-        noisev = np.random.uniform(low=-1.0,high=1.0,size=(3,nmeas))
-        noisev = noisev / np.sqrt(np.sum(noisev**2,axis=0))  # Normalize 'em
-        noisev *= np.random.normal(scale=uncertainty_km,size=nmeas)
+        noisev = _generate_position_noise_km(
+            nmeas=nmeas,
+            uncertainty_km=uncertainty_km,
+            noise_model=noise_model,
+            noise_ar1_phi=noise_ar1_phi,
+            anisotropy_xyz=anisotropy_xyz,
+        )
 
         # 'n' means 'noisy'
         # rn = np.stack([xh,yh,zh])+noisev
@@ -701,9 +797,39 @@ class Spheresim(object):
         res['gdlat'] = latn
         res['glon'] = lonn
 
+        # Optional timestamp jitter (preserves default behavior unless enabled).
+        if timestamp_jitter_std_s > 0:
+            tjit = th + np.random.normal(scale=float(timestamp_jitter_std_s), size=len(th))
+            if timestamp_jitter_apply_to_index:
+                # Keep index monotonic and unique for downstream interpolation.
+                tjit = np.maximum.accumulate(tjit)
+                tjit += np.arange(tjit.size) * 1e-9
+                res.index = tjit
+            else:
+                res['t_observed_s'] = tjit
+
+        windows = _resolve_dropout_windows(
+            th=res.index.values,
+            dropout_windows=dropout_windows,
+            n_random_dropout_windows=n_random_dropout_windows,
+            dropout_duration_s=dropout_duration_s,
+        )
+        if windows:
+            valid = np.ones(len(res), dtype=bool)
+            for t0, t1 in windows:
+                valid &= ~((res.index.values >= float(t0)) & (res.index.values <= float(t1)))
+            res = res.loc[valid]
+
         # if add_vel_accel_ecef or add_vel_accel_enu:
         posv = res[['xecef','yecef','zecef']].values.T
-        vel_v, acc_v = calc_vel_and_accel_from_ECEF_position(posv,dt_new)
+        vel_v, acc_v = calc_vel_and_accel_from_ECEF_position(
+            posv,
+            dt_new,
+            method=differentiation_method,
+            savgol_window=savgol_window,
+            savgol_polyorder=savgol_polyorder,
+            rolling_window=rolling_window,
+        )
 
         #     if add_vel_accel_ecef:
         #         df['vx'] = vel_v[0]
@@ -733,7 +859,11 @@ class Spheresim(object):
         print("Calculating velocity and acceleration from resampled, noised, and averaged position")
         velvrenu,accvrenu = calc_vel_and_accel_from_ECEF_position(res[['xecef','yecef','zecef']].values.T,
                                                                   dt_avg,
-                                                                  geod=True)
+                                                                  geod=True,
+                                                                  method=differentiation_method,
+                                                                  savgol_window=savgol_window,
+                                                                  savgol_polyorder=savgol_polyorder,
+                                                                  rolling_window=rolling_window)
 
         res['velE'],res['velN'],res['velU'] = velvrenu
         res['accel_E'],res['accel_N'],res['accel_U'] = accvrenu
@@ -769,7 +899,7 @@ class Spherecluster(object):
                  timestep=DEFAULT_TSTEP,
                  max_flight_time=2000,
                  # use_neutralwindfunc='get_neutral_wind',
-                 neutralwindf_parmdict=dict()):
+                 neutralwindf_parmdict=None):
 
         """
         INPUT
@@ -796,6 +926,9 @@ class Spherecluster(object):
                            eject_speed=[20,20,20],
                            payload_angle=[0,90,180])
         """
+
+        if neutralwindf_parmdict is None:
+            neutralwindf_parmdict = {}
 
         self.nSpheres = len(spheresdict['mass'])
         self.tstep = timestep
@@ -960,10 +1093,12 @@ def calculate_sphere_temperature(T,r,t,p,rdot,tdot,pdot,v_neutr,rho_atmos,T_atmo
 
 
 def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
+                     atmosfunc,
                      neutralwindfunc,
                      return_debug=False,
                      sunlightparams=None,
-                     Cd_modified=False):
+                     Cd_modified=False,
+                     drag_model='all_regime'):
     """
     sunlightparams anticipates that we implement the effects of sunlight on sphere temperature
 
@@ -977,7 +1112,7 @@ def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
     #                                                #so set (B_t, B_r) to (0,0)
 
     # Get atmospheric mass density and temperature
-    rho_atmos,T_atmos = atmos_model_rho_and_T(T,h_km,gdlat,glon)
+    rho_atmos,T_atmos = atmosfunc(T,h_km,gdlat,glon)
 
     ####################
     # Gravity and buoyancy force
@@ -996,7 +1131,9 @@ def calculate_forces(T,r,t,p,rdot,tdot,pdot,sphere,
                                       sunlightparams=sunlightparams)
 
     a_drag_vec = calculate_dragaccel_vector(T,r,t,p,rdot,tdot,pdot,
-                                            rho_atmos,T_atmos,T_sphere,v_neutr,sphere, Cd_modified=Cd_modified)
+                                            rho_atmos,T_atmos,T_sphere,v_neutr,sphere,
+                                            Cd_modified=Cd_modified,
+                                            drag_model=drag_model)
 
 
     if return_debug:
@@ -1052,7 +1189,19 @@ def get_rocket_velocity(ts_flight,ts_alt_km,ts_gdlat,ts_glon):
 
 def calc_noisy_position(sph,dt_new,uncertainty_m=1.,
                         add_vel_accel_ecef=True,
-                        add_vel_accel_enu=True):
+                        add_vel_accel_enu=True,
+                        differentiation_method='gradient',
+                        noise_model='ar1',
+                        noise_ar1_phi=0.95,
+                        anisotropy_xyz=(1.0, 1.0, 1.0),
+                        dropout_windows=None,
+                        n_random_dropout_windows=0,
+                        dropout_duration_s=(0.5, 3.0),
+                        timestamp_jitter_std_s=0.0,
+                        timestamp_jitter_apply_to_index=False,
+                        savgol_window=11,
+                        savgol_polyorder=3,
+                        rolling_window=11):
     """calc_noisy_position(sph)
 
     Input
@@ -1095,23 +1244,26 @@ def calc_noisy_position(sph,dt_new,uncertainty_m=1.,
     z = res['zecef'].values
     t = res.index.values
 
-    xf = interp1d(t,x)
-    yf = interp1d(t,y)
-    zf = interp1d(t,z)
+    xf = interp1d(t, x)
+    yf = interp1d(t, y)
+    zf = interp1d(t, z)
 
     # 'h' stands for 'high-res'
-    th = np.arange(t[0],t[-1]+dt_new,dt_new)
+    # Use a floor-based step count to avoid floating-point overshoot above t[-1].
+    nsteps_new = int(np.floor((t[-1] - t[0]) / dt_new)) + 1
+    th = t[0] + np.arange(nsteps_new) * dt_new
     nmeas = len(th)
     xh = xf(th)
     yh = yf(th)
     zh = zf(th)
 
-    # Make random unit vectors
-    # nmeas = 1500
-    # uncertainty_m = 10.
-    noisev = np.random.uniform(low=-1.0,high=1.0,size=(3,nmeas))
-    noisev = noisev / np.sqrt(np.sum(noisev**2,axis=0))  # Normalize 'em
-    noisev *= np.random.normal(scale=uncertainty_km,size=nmeas)
+    noisev = _generate_position_noise_km(
+        nmeas=nmeas,
+        uncertainty_km=uncertainty_km,
+        noise_model=noise_model,
+        noise_ar1_phi=noise_ar1_phi,
+        anisotropy_xyz=anisotropy_xyz,
+    )
 
     # 'n' means 'noisy'
     # rn = np.stack([xh,yh,zh])+noisev
@@ -1133,9 +1285,37 @@ def calc_noisy_position(sph,dt_new,uncertainty_m=1.,
     df['gdlat'] = latn
     df['glon'] = lonn
 
+    if timestamp_jitter_std_s > 0:
+        tjit = th + np.random.normal(scale=float(timestamp_jitter_std_s), size=len(th))
+        if timestamp_jitter_apply_to_index:
+            tjit = np.maximum.accumulate(tjit)
+            tjit += np.arange(tjit.size) * 1e-9
+            df.index = tjit
+        else:
+            df['t_observed_s'] = tjit
+
+    windows = _resolve_dropout_windows(
+        th=df.index.values,
+        dropout_windows=dropout_windows,
+        n_random_dropout_windows=n_random_dropout_windows,
+        dropout_duration_s=dropout_duration_s,
+    )
+    if windows:
+        valid = np.ones(len(df), dtype=bool)
+        for t0, t1 in windows:
+            valid &= ~((df.index.values >= float(t0)) & (df.index.values <= float(t1)))
+        df = df.loc[valid]
+
     if add_vel_accel_ecef or add_vel_accel_enu:
         posv = df[['x','y','z']].values.T
-        vel_v, acc_v = calc_vel_and_accel_from_ECEF_position(posv,dt_new)
+        vel_v, acc_v = calc_vel_and_accel_from_ECEF_position(
+            posv,
+            dt_new,
+            method=differentiation_method,
+            savgol_window=savgol_window,
+            savgol_polyorder=savgol_polyorder,
+            rolling_window=rolling_window,
+        )
 
         if add_vel_accel_ecef:
             df['vx'] = vel_v[0]
@@ -1160,8 +1340,73 @@ def calc_noisy_position(sph,dt_new,uncertainty_m=1.,
     return df
 
 
+def _generate_position_noise_km(
+    nmeas,
+    uncertainty_km,
+    noise_model='ar1',
+    noise_ar1_phi=0.95,
+    anisotropy_xyz=(1.0, 1.0, 1.0),
+):
+    """
+    Generate position noise [km] for synthetic navigation corruption.
+    """
+    model = str(noise_model).lower()
+    anis = np.asarray(anisotropy_xyz, dtype=float).ravel()
+    if anis.size != 3:
+        anis = np.array([1.0, 1.0, 1.0], dtype=float)
+    anis = np.maximum(anis, 1e-12)
+
+    if model in ('legacy', 'white', 'gaussian'):
+        noisev = np.random.uniform(low=-1.0,high=1.0,size=(3,nmeas))
+        noisev = noisev / np.sqrt(np.sum(noisev**2,axis=0))
+        noisev *= np.random.normal(scale=uncertainty_km,size=nmeas)
+        return noisev
+
+    if model in ('ar1', 'correlated', 'ar_1'):
+        phi = float(np.clip(noise_ar1_phi, -0.999, 0.999))
+        sig = uncertainty_km * anis
+        innov_sig = sig * np.sqrt(1.0 - phi**2)
+        noisev = np.zeros((3, nmeas), dtype=float)
+        noisev[:, 0] = np.random.normal(scale=sig, size=3)
+        for i in range(1, nmeas):
+            noisev[:, i] = phi * noisev[:, i - 1] + np.random.normal(scale=innov_sig, size=3)
+        return noisev
+
+    raise ValueError(f"Unsupported noise model '{noise_model}'.")
+
+
+def _resolve_dropout_windows(th, dropout_windows=None, n_random_dropout_windows=0, dropout_duration_s=(0.5, 3.0)):
+    windows = []
+    if dropout_windows:
+        windows.extend([(float(a), float(b)) for a, b in dropout_windows])
+
+    nrand = int(max(0, n_random_dropout_windows))
+    if nrand <= 0 or len(th) < 2:
+        return windows
+
+    tmin = float(np.min(th))
+    tmax = float(np.max(th))
+    dmin, dmax = float(dropout_duration_s[0]), float(dropout_duration_s[1])
+    if dmin > dmax:
+        dmin, dmax = dmax, dmin
+    dmin = max(1e-6, dmin)
+    dmax = max(dmin, dmax)
+
+    for _ in range(nrand):
+        dur = np.random.uniform(dmin, dmax)
+        t0 = np.random.uniform(tmin, max(tmin, tmax - dur))
+        t1 = min(t0 + dur, tmax)
+        windows.append((t0, t1))
+
+    return windows
+
+
 def calc_vel_and_accel_from_ECEF_position(posv,dt,
-                                          geod=False):
+                                          geod=False,
+                                          method='gradient',
+                                          savgol_window=11,
+                                          savgol_polyorder=3,
+                                          rolling_window=11):
     """calc_vel_and_accel_from_ECEF_position(sph)
 
     Calculate velocity and acceleration given ECEF position vector.
@@ -1199,9 +1444,34 @@ def calc_vel_and_accel_from_ECEF_position(posv,dt,
     cosp = np.cos(phi)
     sinp = np.sin(phi)
 
-    # Calculate velocity, acceleration
-    vel_v = np.gradient(posv*1000.,dt,axis=1)
-    acc_v = np.gradient(vel_v,dt,axis=1)
+    pos_m = posv * 1000.0
+    method_norm = str(method).lower()
+
+    if method_norm in ('gradient', 'np_gradient'):
+        vel_v = np.gradient(pos_m,dt,axis=1)
+        acc_v = np.gradient(vel_v,dt,axis=1)
+    elif method_norm in ('savgol', 'savitzky_golay', 'savitzky-golay'):
+        n = pos_m.shape[1]
+        win = int(max(5, savgol_window))
+        if (win % 2) == 0:
+            win += 1
+        win = min(win, n if (n % 2 == 1) else max(1, n - 1))
+        if win < 5:
+            vel_v = np.gradient(pos_m,dt,axis=1)
+            acc_v = np.gradient(vel_v,dt,axis=1)
+        else:
+            poly = int(max(1, min(savgol_polyorder, win - 2)))
+            vel_v = savgol_filter(pos_m, window_length=win, polyorder=poly, deriv=1, delta=dt, axis=1, mode='interp')
+            acc_v = savgol_filter(pos_m, window_length=win, polyorder=poly, deriv=2, delta=dt, axis=1, mode='interp')
+    elif method_norm in ('rolling_gradient', 'rolling'):
+        win = int(max(1, rolling_window))
+        pos_sm = np.empty_like(pos_m)
+        for i in range(pos_m.shape[0]):
+            pos_sm[i] = pd.Series(pos_m[i]).rolling(win, center=True, min_periods=1).mean().values
+        vel_v = np.gradient(pos_sm,dt,axis=1)
+        acc_v = np.gradient(vel_v,dt,axis=1)
+    else:
+        raise ValueError(f"Unsupported differentiation method '{method}'.")
 
     if geod:
         vel_v_enu = ecefvec_to_geodvec(posv,vel_v)

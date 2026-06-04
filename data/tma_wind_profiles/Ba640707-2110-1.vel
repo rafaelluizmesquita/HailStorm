@@ -1,0 +1,26 @@
+Barbados                                                              
+1964  7  7       # Date yyyy mm dd (local date)                       
+2110             # Local time (hhmm)                                  
+1964  7  8       # Date yyyy mm dd (UT)                               
+0110             # Universal time (hhmm)                              
+ -59.4000        # Longitude - decimal degrees (positive east)        
+ +13.0000        # Latitude - decimal degrees (positive north)        
+Alt(km)   u(m/s)    v(m/s)                                            
+      87.0      25.0     -12.9                                        
+      87.5      17.8      -9.7                                        
+      88.0      11.8      -7.0                                        
+      88.5      13.4      -7.8                                        
+      89.0      15.8      -8.5                                        
+      89.5      15.1      -4.3                                        
+      90.0      14.0      -0.4                                        
+      90.5      13.5      -3.2                                        
+      91.0      13.7      -7.6                                        
+      91.5      16.7     -15.0                                        
+      92.0      20.4     -22.7                                        
+      92.5      25.4     -28.7                                        
+      93.0      30.4     -34.6                                        
+      93.5      34.0     -41.0                                        
+      94.0      37.4     -47.0                                        
+      94.5      42.1     -50.7                                        
+      95.0      47.0     -53.9                                        
+   -9999.0   -9999.0   -9999.0                                        

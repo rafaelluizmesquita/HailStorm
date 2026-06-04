@@ -115,14 +115,14 @@ realwU2 = sphs[1].result.iloc[t_is[1]]['Wwind']
 
 Jfull = get_full_target_function(sphs,ks,t_is,use_log10_rho=False)
 
-print("How small is Jfull if we use rho1, wU1?", Jfull((realrho1,realwU1)))
-print("How small is Jfull if we use rho2, wU2?",Jfull((realrho2,realwU2)))
+print("How small is Jfull if we use rho1, wU1?", Jfull(realrho1,realwU1))
+print("How small is Jfull if we use rho2, wU2?",Jfull(realrho2,realwU2))
 
 # Plot stuff!
 fig,ax = plt.subplots(1,1,figsize=(9,5))
 rhovals = np.logspace(-10,-6,1001)
 # Jvals = np.vectorize(lambda rhovals: Jfull(rhovals,realwU1))(rhovals)
-Jvals = np.array([Jfull((rhoval,realwU1)) for rhoval in rhovals])
+Jvals = np.array([Jfull(rhoval,realwU1) for rhoval in rhovals])
 
 ax.plot(rhovals,Jvals)
 ax.axvline(realrho1,label=r"$\rho_{1,\mathrm{true}}$",color='gray',linestyle='--')
@@ -143,14 +143,14 @@ plt.tight_layout()
 
 Jalt = get_full_target_function(sphs,ks,t_is,use_log10_rho=True)
 
-print("How small is Jalt if we use rho1, wU1?", Jalt((realrho1,realwU1)))
-print("How small is Jalt if we use rho2, wU2?",Jalt((realrho2,realwU2)))
+print("How small is Jalt if we use rho1, wU1?", Jalt(np.log10(realrho1),realwU1))
+print("How small is Jalt if we use rho2, wU2?",Jalt(np.log10(realrho2),realwU2))
 
 # Plot stuff!
 fig,ax = plt.subplots(1,1,figsize=(9,5))
 log10rhovals = np.linspace(-10,-6,1001)
 # Jvals = np.vectorize(lambda log10rhovals: Jalt(log10rhovals,realwU1))(rhovals)
-Jvals = np.array([Jalt((log10rhoval,realwU1)) for log10rhoval in log10rhovals])
+Jvals = np.array([Jalt(log10rhoval,realwU1) for log10rhoval in log10rhovals])
 
 ax.plot(log10rhovals,Jvals)
 ax.axvline(np.log10(realrho1),label=r"$\rho_{1,\mathrm{true}}$",color='gray',linestyle='--')
@@ -169,7 +169,7 @@ plt.tight_layout()
 log10rhovals = np.linspace(-10,-6,201)
 wUvals = np.linspace(-50.,50.,201)
 
-Jaltv = np.vectorize(lambda log10rhoval,wU: Jalt((log10rhoval,wU)))
+Jaltv = np.vectorize(lambda log10rhoval,wU: Jalt(log10rhoval,wU))
 X,Y = np.meshgrid(log10rhovals,wUvals,indexing='ij')
 JJJ = Jaltv(X.ravel(),Y.ravel())
 JJJ = JJJ.reshape(X.shape)
@@ -201,14 +201,14 @@ for ii,i in enumerate(inds):
 
 Jalt = get_full_target_function([sphs[0],sphs[0]],[ks[0],ks[0]],[t_is[0],t_is[0]],use_log10_rho=True)
 
-print("How small is Jalt if we use rho1, wU1?", Jalt((realrho1,realwU1)))
-print("How small is Jalt if we use rho2, wU2?",Jalt((realrho2,realwU2)))
+print("How small is Jalt if we use rho1, wU1?", Jalt(np.log10(realrho1),realwU1))
+print("How small is Jalt if we use rho2, wU2?",Jalt(np.log10(realrho2),realwU2))
 
 # Plot stuff!
 fig,ax = plt.subplots(1,1,figsize=(9,5))
 log10rhovals = np.linspace(-10,-6,1001)
 # Jvals = np.vectorize(lambda log10rhovals: Jalt(log10rhovals,realwU1))(rhovals)
-Jvals = np.array([Jalt((log10rhoval,realwU1)) for log10rhoval in log10rhovals])
+Jvals = np.array([Jalt(log10rhoval,realwU1) for log10rhoval in log10rhovals])
 
 ax.plot(log10rhovals,Jvals)
 ax.axvline(np.log10(realrho1),label=r"$\rho_{1,\mathrm{true}}$",color='gray',linestyle='--')
@@ -226,7 +226,7 @@ plt.tight_layout()
 log10rhovals = np.linspace(-10,-6,201)
 wUvals = np.linspace(-50.,50.,201)
 
-Jaltv = np.vectorize(lambda log10rhoval,wU: Jalt((log10rhoval,wU)))
+Jaltv = np.vectorize(lambda log10rhoval,wU: Jalt(log10rhoval,wU))
 X,Y = np.meshgrid(log10rhovals,wUvals,indexing='ij')
 JJJ = Jaltv(X.ravel(),Y.ravel())
 JJJ = JJJ.reshape(X.shape)

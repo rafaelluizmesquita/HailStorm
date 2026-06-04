@@ -1,0 +1,14 @@
+Eglin AFB                                                             
+1971  5 18       # Date yyyy mm dd (local date)                       
+1914             # Local time (hhmm)                                  
+1971  5 19       # Date yyyy mm dd (UT)                               
+0114             # Universal time (hhmm)                              
+ -86.7000        # Longitude - decimal degrees (positive east)        
+ +30.4000        # Latitude - decimal degrees (positive north)        
+Alt(km)   u(m/s)    v(m/s)                                            
+     126.0      15.4      -9.4                                        
+     126.5      16.9      14.2                                        
+     127.0      18.5      37.6                                        
+     127.5      17.5      29.1                                        
+     128.0      14.6      -1.1                                        
+   -9999.0   -9999.0   -9999.0                                        
