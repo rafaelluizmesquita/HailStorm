@@ -4,13 +4,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scripts import make_accelerometer_paper_figures_v6 as figures_v6
+from scripts import run_accelerometer_paper_validation as paper_validation
 from src.drag import calculate_dragaccel_vector
+from src.gravity_buoyancy import j2_acceleration_spherical
 from src.inversion import (
     compute_pair_sample_separation,
     diagnostics_df_to_legacy_sphset,
     retrieve_profile_with_diagnostics,
 )
-from src.sphere import calc_noisy_position, calc_vel_and_accel_from_ECEF_position
+from src.sphere import Spheresim, calc_noisy_position, calc_vel_and_accel_from_ECEF_position
 
 
 class MockSphere:
@@ -87,6 +90,56 @@ class DummySphereForNoise:
         y = 0.02 * t
         z = 0.01 * t
         self.result = pd.DataFrame({"xecef": x, "yecef": y, "zecef": z}, index=t)
+        self.result_old = None
+
+
+def test_paper_vertical_wind_policy_fixes_only_rows_at_or_above_cutoff(monkeypatch):
+    def fake_score_retrieval(
+        spheres, altitudes, observable, tracking_mode, estimate_bias, **kwargs
+    ):
+        fixed = kwargs["fixed_vertical_wind_m_s"] is not None
+        altitudes = np.asarray(altitudes, dtype=float)
+        return pd.DataFrame({
+            "alt_km": altitudes,
+            "vertical_wind_fixed": np.full(len(altitudes), fixed),
+        })
+
+    monkeypatch.setattr(paper_validation, "score_retrieval", fake_score_retrieval)
+    altitudes = np.array([100.0, 80.0, 77.5, 50.0])
+    result = paper_validation.score_with_vertical_wind_policy(
+        [], altitudes, "acceleration", True, "all_regime", True, 0.05,
+    )
+
+    fixed_by_altitude = result.set_index("alt_km")["vertical_wind_fixed"]
+    assert fixed_by_altitude.loc[100.0]
+    assert fixed_by_altitude.loc[80.0]
+    assert not fixed_by_altitude.loc[77.5]
+    assert not fixed_by_altitude.loc[50.0]
+    assert set(result.loc[result["vertical_wind_fixed"], "vertical_wind_target_role"]) == {
+        "assumed_zero_nuisance_parameter"
+    }
+    assert set(result.loc[~result["vertical_wind_fixed"], "vertical_wind_target_role"]) == {
+        "retrieved_diagnostic"
+    }
+
+    legacy = paper_validation.score_with_vertical_wind_policy(
+        [], altitudes, "acceleration", True, "all_regime", True, 0.05,
+        vertical_wind_mode="free",
+    )
+    assert not legacy["vertical_wind_fixed"].any()
+
+
+def test_wind_summary_uses_four_nonoverlapping_50_km_bands():
+    altitude = np.array([50.0, 75.0, 100.0, 125.0, 150.0, 175.0,
+                         200.0, 225.0, 250.0, 300.0])
+    error = np.arange(1.0, 11.0)
+    summary = figures_v6.wind_band_summary_text(altitude, error)
+
+    assert "50–100 km: 1.50" in summary
+    assert "100–150 km: 3.50" in summary
+    assert "150–200 km: 5.50" in summary
+    assert "200–250 km: 8.00" in summary
+    assert "300" not in summary
 
 
 def test_retrieval_diagnostics_and_conversion():
@@ -98,6 +151,7 @@ def test_retrieval_diagnostics_and_conversion():
         altitudes_km=[290.0, 280.0],
         maxfev=400,
         drag_model="legacy",
+        residual_mode="legacy",
     )
 
     expected = {
@@ -137,6 +191,7 @@ def test_retrieval_diagnostics_log10_rho_returns_linear_density():
         altitudes_km=[290.0],
         maxfev=400,
         drag_model="legacy",
+        residual_mode="legacy",
         use_log10_rho=False,
     )
     diag_log = retrieve_profile_with_diagnostics(
@@ -144,6 +199,7 @@ def test_retrieval_diagnostics_log10_rho_returns_linear_density():
         altitudes_km=[290.0],
         maxfev=400,
         drag_model="legacy",
+        residual_mode="legacy",
         use_log10_rho=True,
     )
 
@@ -236,6 +292,34 @@ def test_drag_model_switch_in_accel():
     assert np.all(np.isfinite(out_all))
 
 
+def test_parameterized_truth_lift_is_optional_and_transverse():
+    common = dict(
+        T=datetime(2018, 1, 1),
+        r=6600e3,
+        t=np.deg2rad(30.0),
+        p=np.deg2rad(45.0),
+        rdot=-120.0,
+        tdot=0.0002,
+        pdot=0.0001,
+        rho_atmos=1e-6,
+        T_atmos=800.0,
+        T_sphere=800.0,
+        v_neutr=np.array([0.0, 0.0, 0.0]),
+        sphere={"A": np.pi * 0.5 ** 2, "d": 1.0, "mass": 1.0},
+        drag_model="all_regime",
+    )
+    drag_only = calculate_dragaccel_vector(**common)
+    with_lift = calculate_dragaccel_vector(
+        **common, lift_coefficient=0.02, lift_axis_spherical=(0.0, 0.0, 1.0)
+    )
+    assert np.linalg.norm(with_lift - drag_only) > 0.0
+    velocity = np.array([
+        common["rdot"], common["r"] * common["tdot"],
+        common["r"] * np.sin(common["t"]) * common["pdot"],
+    ])
+    assert abs(np.dot(with_lift - drag_only, velocity)) < 1.0e-10
+
+
 def test_calc_noisy_position_corruption_options():
     sph = DummySphereForNoise()
     df = calc_noisy_position(
@@ -253,3 +337,60 @@ def test_calc_noisy_position_corruption_options():
     assert "t_observed_s" in df.columns
     assert len(df) < 101
     assert df[["x", "y", "z"]].notna().all().all()
+
+
+def test_member_navigation_reconstruction_emits_error_and_resolution_metrics():
+    sph = DummySphereForNoise()
+    np.random.seed(17)
+    Spheresim.resample_result_and_calc_noisy_position(
+        sph,
+        dt_new=0.02,
+        npts_avg=5,
+        uncertainty_m=0.2,
+        differentiation_method="savgol",
+        savgol_window=11,
+        derivative_stage="post_average",
+    )
+    expected = {
+        "nav_position_error_m",
+        "nav_velocity_noise_error_m_s",
+        "nav_acceleration_noise_error_m_s2",
+        "nav_derivative_window_s",
+        "nav_vertical_resolution_km",
+    }
+    assert expected.issubset(sph.result.columns)
+    assert sph.result.attrs["navigation_reconstruction"]["derivative_stage"] == "post_average"
+    assert np.nanmax(sph.result["nav_acceleration_noise_error_m_s2"]) > 0.0
+
+
+def test_cda_uncertainty_is_systematic_and_step_independent():
+    kwargs = dict(
+        T=datetime(2018, 1, 1),
+        r=6600e3,
+        t=np.deg2rad(30.0),
+        p=np.deg2rad(45.0),
+        rdot=-120.0,
+        tdot=0.0002,
+        pdot=0.0001,
+        rho_atmos=1e-6,
+        T_atmos=800.0,
+        T_sphere=800.0,
+        v_neutr=np.array([0.0, 0.0, 0.0]),
+        sphere={"A": np.pi * 0.5 ** 2, "d": 1.0, "mass": 1.0},
+        drag_model="all_regime",
+    )
+    nominal = calculate_dragaccel_vector(**kwargs)
+    biased_1 = calculate_dragaccel_vector(**kwargs, Cd_modified=True, cda_scale_factor=1.1)
+    biased_2 = calculate_dragaccel_vector(**kwargs, Cd_modified=True, cda_scale_factor=1.1)
+    np.testing.assert_allclose(biased_1, nominal * 1.1, rtol=1e-12, atol=0.0)
+    np.testing.assert_array_equal(biased_1, biased_2)
+
+
+def test_j2_truth_perturbation_has_expected_thermospheric_scale():
+    acceleration = j2_acceleration_spherical(
+        6371e3 + 300e3,
+        np.deg2rad(30.0),
+    )
+    magnitude = np.linalg.norm(acceleration)
+    assert 5e-3 < magnitude < 2.1e-2
+    assert acceleration[2] == 0.0

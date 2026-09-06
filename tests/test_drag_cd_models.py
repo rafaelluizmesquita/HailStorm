@@ -12,6 +12,20 @@ from src.drag import (
     compare_drag_models,
     gamma_mixture_from_species,
 )
+from src.truth_physics import (
+    free_molecular_sphere_drag_coefficient,
+    independent_gravity_buoyancy_acceleration,
+    independent_drag_lift_acceleration_spherical,
+    independent_j2_acceleration_spherical,
+    independent_sphere_drag_coefficient,
+    truth_drag_model_metadata,
+)
+from src.gravity_buoyancy import (
+    buoyancy_force,
+    gravity_force,
+    j2_acceleration_spherical,
+)
+from src.sphere import calculate_forces
 
 
 def test_dragcoeff_default_is_all_regime():
@@ -141,3 +155,95 @@ def test_drag_diagnostics_use_composition_aware_mach():
     assert np.isfinite(diag_he["Mach"])
     assert np.isfinite(diag_n2["Mach"])
     assert not np.isclose(diag_he["Mach"], diag_n2["Mach"])
+
+
+def test_independent_truth_drag_is_finite_and_not_identical_to_retrieval_model():
+    re = np.geomspace(1.0e-4, 1.0e5, 40)
+    mach = np.geomspace(0.05, 6.0, 40)
+    truth = DragCoeff(re, mach, T=700.0, TW=500.0, model="independent_truth")
+    retrieval = DragCoeff(re, mach, T=700.0, TW=500.0, model="all_regime")
+    assert np.all(np.isfinite(truth))
+    assert np.all(truth > 0.0)
+    assert np.nanmax(np.abs(truth - retrieval) / retrieval) > 0.02
+
+
+def test_truth_module_discloses_no_retrieval_import_and_accommodation_sensitivity():
+    metadata = truth_drag_model_metadata()
+    assert metadata["retrieval_code_imported"] is False
+    diffuse = free_molecular_sphere_drag_coefficient(
+        3.0, temperature_ratio=1.2, accommodation=1.0
+    )
+    specular_like = free_molecular_sphere_drag_coefficient(
+        3.0, temperature_ratio=1.2, accommodation=0.0
+    )
+    assert diffuse > specular_like
+    assert independent_sphere_drag_coefficient(1.0, 2.0) > 0.0
+
+
+def test_truth_force_implementation_is_independent_but_physically_equivalent():
+    sphere = {"mass": 1.7, "V": 0.52}
+    radius = 6.55e6
+    density = 3.0e-7
+    gravity, buoyancy = independent_gravity_buoyancy_acceleration(
+        radius, density, sphere["V"], sphere["mass"]
+    )
+    np.testing.assert_allclose(
+        gravity, gravity_force(radius, sphere) / sphere["mass"], rtol=1e-14
+    )
+    np.testing.assert_allclose(
+        buoyancy,
+        buoyancy_force(radius, density, sphere) / sphere["mass"],
+        rtol=1e-14,
+    )
+    np.testing.assert_allclose(
+        independent_j2_acceleration_spherical(radius, 0.8),
+        j2_acceleration_spherical(radius, 0.8),
+        rtol=1e-14,
+    )
+
+
+def test_independent_truth_aerodynamic_vector_is_finite_and_opposes_motion():
+    velocity = np.array([-150.0, 800.0, 300.0])
+    acceleration = independent_drag_lift_acceleration_spherical(
+        velocity,
+        [10.0, -20.0, 0.0],
+        density_kg_m3=2.0e-8,
+        temperature_atmos_k=700.0,
+        temperature_wall_k=500.0,
+        area_m2=np.pi * 0.5 ** 2,
+        diameter_m=1.0,
+        mass_kg=1.0,
+    )
+    assert np.all(np.isfinite(acceleration))
+    assert np.dot(acceleration, velocity - np.array([10.0, -20.0, 0.0])) < 0.0
+
+
+def test_shared_drag_control_uses_retrieval_drag_with_independent_forces():
+    sphere = {
+        "A": np.pi * 0.5 ** 2,
+        "V": 4.0 / 3.0 * np.pi * 0.5 ** 3,
+        "d": 1.0,
+        "mass": 1.0,
+    }
+
+    def atmosphere(_time, _alt_km, _lat, _lon):
+        return 2.0e-8, 700.0
+
+    def wind(_time, _alt_km, _lat, _lon):
+        return np.array([0.0, 0.0, 0.0])
+
+    common = dict(
+        T=datetime(2018, 1, 1), r=6.55e6, t=0.8, p=1.1,
+        rdot=-300.0, tdot=8.0e-5, pdot=6.0e-5, sphere=sphere,
+        atmosfunc=atmosphere, neutralwindfunc=wind, return_debug=True,
+        include_j2=True, force_model="independent_truth",
+    )
+    independent = calculate_forces(
+        **common, drag_model="independent_truth"
+    )
+    shared_drag = calculate_forces(**common, drag_model="all_regime")
+
+    np.testing.assert_allclose(independent[0], shared_drag[0], rtol=0.0, atol=0.0)
+    np.testing.assert_allclose(independent[1], shared_drag[1], rtol=0.0, atol=0.0)
+    np.testing.assert_allclose(independent[-1], shared_drag[-1], rtol=0.0, atol=0.0)
+    assert not np.allclose(independent[2], shared_drag[2], rtol=1.0e-3, atol=0.0)

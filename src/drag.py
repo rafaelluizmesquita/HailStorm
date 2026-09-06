@@ -463,7 +463,40 @@ def DragCoeff(
         )
     if model_norm in ("all_regime", "all-regime", "rarefaction", "rarefaction_aware"):
         return DragCoeffAllRegime(ReyN, M, T=T, TW=TW, kn_method=kn_method, gamma=gamma)
-    raise ValueError(f"Unsupported drag model '{model}'. Use 'legacy' or 'all_regime'.")
+    independent_variants = {
+        "independent_truth": 0.9,
+        "independent-truth": 0.9,
+        "independent_composite": 0.9,
+        "independent_truth_specular": 0.0,
+        "independent_truth_accommodation_0p5": 0.5,
+        "independent_truth_diffuse": 1.0,
+        "independent_truth_hot_wall": 0.9,
+    }
+    if model_norm in independent_variants:
+        # Imported only at dispatch time.  The truth implementation itself
+        # deliberately imports nothing from this retrieval-side module.
+        from .truth_physics import independent_sphere_drag_coefficient
+
+        re_values, mach_values = np.broadcast_arrays(
+            np.asarray(ReyN, dtype=float), np.asarray(M, dtype=float)
+        )
+        values = np.empty(re_values.shape, dtype=float)
+        for index in np.ndindex(re_values.shape):
+            values[index] = independent_sphere_drag_coefficient(
+                re_values[index], mach_values[index],
+                temperature_atmos_k=T,
+                temperature_wall_k=(
+                    1.5 * np.asarray(TW).flat[0]
+                    if model_norm == "independent_truth_hot_wall" else TW
+                ),
+                accommodation=independent_variants[model_norm],
+                gamma=1.4 if gamma is None else float(np.asarray(gamma).flat[0]),
+            )
+        return values.item() if values.shape == () else values
+    raise ValueError(
+        f"Unsupported drag model '{model}'. Use 'legacy', 'all_regime', "
+        "or an 'independent_truth' variant."
+    )
 
 
 def compare_drag_models(Re, M, gamma=1.4):
@@ -529,11 +562,14 @@ def calculate_dragaccel_vector(
     v_neutr,
     sphere,
     Cd_modified=False,
+    cda_scale_factor=1.0,
     drag_model="all_regime",
     return_drag_diagnostics=False,
     kn_method="mach_re",
     gamma=None,
     species_number_density=None,
+    lift_coefficient=0.0,
+    lift_axis_spherical=(0.0, 0.0, 1.0),
 ):
     """
     INPUTS
@@ -587,13 +623,30 @@ def calculate_dragaccel_vector(
         gamma=gamma_use,
     )
 
-    if Cd_modified:
-        nCd = np.size(Cd)
-        randomCd = np.random.uniform(0.5, 1.5, nCd)
-        #print('Random uncertainty on Cd active...')
-        Cd = Cd * randomCd
+    # Aerodynamic uncertainty must be systematic over a trajectory (or follow
+    # an explicitly supplied correlated process). Redrawing an independent
+    # multiplier at every integrator call makes the error average away and
+    # makes results depend on the numerical step size. ``Cd_modified`` remains
+    # a compatibility flag but no longer triggers per-step randomness.
+    cda_scale_factor = float(cda_scale_factor)
+    if not np.isfinite(cda_scale_factor) or cda_scale_factor <= 0.0:
+        raise ValueError("cda_scale_factor must be finite and positive")
+    Cd = Cd * cda_scale_factor
 
     a_drag_vec = dragforce_vector(rho_atmos,sphere['A'],Cd,vvec_rel)/sphere['mass']
+    lift_coefficient = float(lift_coefficient)
+    if lift_coefficient != 0.0:
+        axis = np.asarray(lift_axis_spherical, dtype=float).reshape(3)
+        axis /= max(float(np.linalg.norm(axis)), SMALL)
+        lift_direction = np.cross(axis, np.asarray(vvec_rel, dtype=float).reshape(3))
+        lift_direction /= max(float(np.linalg.norm(lift_direction)), SMALL)
+        lift_magnitude = (
+            0.5 * float(rho_atmos) * float(sphere['A'])
+            * lift_coefficient * float(speedrel) ** 2 / float(sphere['mass'])
+        )
+        a_drag_vec = np.asarray(a_drag_vec, dtype=float).reshape(3) + (
+            lift_magnitude * lift_direction
+        )
 
     if not return_drag_diagnostics:
         return a_drag_vec.ravel()
@@ -607,5 +660,6 @@ def calculate_dragaccel_vector(
         "Kn": np.asarray(kn).squeeze(),
         "gamma": np.asarray(gamma_diag).squeeze(),
         "Cd": np.asarray(Cd).squeeze(),
+        "Cl_truth_stress": lift_coefficient,
     }
     return a_drag_vec.ravel(), diag

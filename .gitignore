@@ -87,6 +87,12 @@ notebooks/outputs/
 outputs/paper_figures/
 outputs/08_tma_batch_stats/per_profile/
 
+# Generated review and validation artifacts stay local.  Source scripts and
+# tests are versioned; large OSSE tables, rendered figures, and downloaded
+# reference datasets are not part of pull requests.
+/outputs/**
+/data/validation/
+
 # IPython
 profile_default/
 ipython_config.py
