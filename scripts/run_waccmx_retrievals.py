@@ -35,12 +35,14 @@ if str(REPO_ROOT) not in sys.path:
 
 try:
     from src.atmosphere import atmos_model_rho_and_T
-    from src.inversion import get_wind_measurements, retrieve_profile_with_diagnostics
+    from src.inversion import get_wind_measurements
+    from src.batch_inversion import retrieve_profile
     from src.rocket_loader import getSphereV0, ramSpheres
     from src.sphere import Spheresim
 except Exception:
     from hailstorm.src.atmosphere import atmos_model_rho_and_T
-    from hailstorm.src.inversion import get_wind_measurements, retrieve_profile_with_diagnostics
+    from hailstorm.src.inversion import get_wind_measurements
+    from hailstorm.src.batch_inversion import retrieve_profile
     from hailstorm.src.rocket_loader import getSphereV0, ramSpheres
     from hailstorm.src.sphere import Spheresim
 
@@ -452,7 +454,19 @@ def load_waccmx_profile(nc_path, profile_number, density_source="auto", verbose=
         return profile_df
 
 
-def build_two_sphere_case_from_profile(profile_df, profile_number=None):
+def _nested_area_to_mass_ratios(n_spheres, radius_m=0.5):
+    area = np.pi * radius_m ** 2
+    fractions = [0.0, 1.0]
+    level = 1
+    while len(fractions) < int(n_spheres):
+        denominator = 2 ** level
+        fractions.extend(k / denominator for k in range(1, denominator, 2))
+        level += 1
+    fractions = np.asarray(fractions[:int(n_spheres)])
+    return area - fractions * (area - area / 2.0)
+
+
+def build_sphere_case_from_profile(profile_df, profile_number=None, n_spheres=4):
     z0_km = 350.0
     maxalt_km = 400.0
     landinglat = 67.53845
@@ -465,50 +479,35 @@ def build_two_sphere_case_from_profile(profile_df, profile_number=None):
         plots=False,
     )
 
-    v01 = getSphereV0(
-        z0_km,
-        maxalt_km,
-        ramspeed_km_s=1.0,
-        ej_speed_km_s=0.001,
-        landinglat=landinglat,
-        upleg=False,
-        fakeshiftlat=0.0,
-        rotate_ramvec_upward_angle=0.0,
-        spinfreq=0.0,
-        dt_since_z0=0.0,
-        payloadax_string="x",
+    area_to_mass = _nested_area_to_mass_ratios(n_spheres)
+    masses = np.pi * 0.5 ** 2 / area_to_mass
+    fraction = (area_to_mass.max() - area_to_mass) / (
+        area_to_mass.max() - area_to_mass.min()
     )
-    v02 = getSphereV0(
-        z0_km,
-        maxalt_km,
-        ramspeed_km_s=1.0,
-        ej_speed_km_s=-0.001,
-        landinglat=landinglat,
-        upleg=False,
-        fakeshiftlat=0.0,
-        rotate_ramvec_upward_angle=0.0,
-        spinfreq=0.0,
-        dt_since_z0=0.0,
-        payloadax_string="x",
-    )
-
-    sphereprops = [
-        dict(M=1.0, radius=0.5),
-        dict(M=2.0, radius=0.5),
+    velocities = [
+        getSphereV0(
+            z0_km, maxalt_km, ramspeed_km_s=1.0,
+            ej_speed_km_s=float(0.001 - 0.002 * value),
+            landinglat=landinglat, upleg=False, fakeshiftlat=0.0,
+            rotate_ramvec_upward_angle=0.0, spinfreq=0.0,
+            dt_since_z0=0.0, payloadax_string="x",
+        )
+        for value in fraction
     ]
+    sphereprops = [dict(M=float(mass), radius=0.5) for mass in masses]
 
     profile_label = profile_df.attrs.get("source_summary", "input profile")
     print(f"Profile {profile_number}: building forward model from {profile_label}")
 
     spheres = []
-    for sphere_idx, (sphereprop, vel_enu0) in enumerate(zip(sphereprops, (v01, v02)), start=1):
+    for sphere_idx, (sphereprop, vel_enu0) in enumerate(zip(sphereprops, velocities), start=1):
         sph = Spheresim(
             fitalt[0],
             fitlat[0],
             fitlon[0],
             vel_enu0,
             WACCM_DATETIME0,
-            timestep=1.0,
+            timestep=0.1,
             tstart=0,
             tend=1200,
             min_gcaltitude_km=10,
@@ -520,36 +519,58 @@ def build_two_sphere_case_from_profile(profile_df, profile_number=None):
             atmosmodelf_parmdict=dict(ensamble=profile_df, profile_blend_km=30.0),
             get_debug_vars=True,
             drag_model="all_regime",
+            include_j2=True,
             verbose=False,
         )
         sphere_t0 = perf_counter()
-        print(f"  Sphere {sphere_idx}/2: integrating trajectory...")
+        print(f"  Sphere {sphere_idx}/{n_spheres}: integrating trajectory...")
         sph.run(verbose=False)
-        print(f"  Sphere {sphere_idx}/2: done in {perf_counter() - sphere_t0:.1f}s")
+        print(f"  Sphere {sphere_idx}/{n_spheres}: done in {perf_counter() - sphere_t0:.1f}s")
         spheres.append(sph)
     return spheres
 
 
-def run_single_waccmx_retrieval(profile_df, profile_number=None, progress_every=100, wu_bounds=(-5.0, 5.0)):
+def run_single_waccmx_retrieval(
+    profile_df,
+    profile_number=None,
+    progress_every=100,
+    wu_bounds=(-5.0, 5.0),
+    position_uncertainty_m=0.2,
+    navigation_seed=20260904,
+    nav_savgol_window=11,
+    n_spheres=4,
+    relative_position_uncertainty_m=0.02,
+):
     retrieval_t0 = perf_counter()
-    spheres = build_two_sphere_case_from_profile(profile_df, profile_number=profile_number)
-    print(f"Profile {profile_number}: starting altitude-by-altitude retrieval...")
-    diag_df = retrieve_profile_with_diagnostics(
+    spheres = build_sphere_case_from_profile(
+        profile_df, profile_number=profile_number, n_spheres=n_spheres
+    )
+    for sphere_idx, sphere in enumerate(spheres):
+        np.random.seed(int(navigation_seed) + int(sphere_idx))
+        sphere.resample_result_and_calc_noisy_position(
+            dt_new=0.01,
+            npts_avg=11,
+            uncertainty_m=float(relative_position_uncertainty_m),
+            common_position_uncertainty_m=float(position_uncertainty_m),
+            common_noise_seed=int(navigation_seed),
+            relative_noise_seed=int(navigation_seed) + 1000 + sphere_idx,
+            noise_model="ar1",
+            noise_ar1_phi=0.95,
+            differentiation_method="adaptive_savgol",
+            savgol_window=int(nav_savgol_window),
+            savgol_polyorder=3,
+            derivative_stage="post_average",
+        )
+    print(f"Profile {profile_number}: starting default batch retrieval...")
+    diag_df = retrieve_profile(
         spheres,
-        constornot="get_neutral_wind",
-        altitudes_km=np.arange(350, 49, -1, dtype=float),
-        k=0.5,
-        use_log10_rho=True,
-        method="Nelder-Mead",
-        tol=1e-3,
-        maxfev=10000,
+        altitudes_km=np.arange(350, 49, -2.5, dtype=float),
+        retrieval_mode="batch",
+        tracking_mode="differential",
+        variable_mode="joint",
         drag_model="all_regime",
-        warm_start=True,
         rho_bounds=(1e-12, 1e-3),
-        wU_bounds=tuple(wu_bounds),
-        progress=True,
-        progress_every=int(progress_every),
-        progress_label=f"Profile {profile_number}",
+        vertical_wind_bounds=tuple(wu_bounds),
     )
     print(f"Profile {profile_number}: retrieval finished in {perf_counter() - retrieval_t0:.1f}s")
     diag_df = diag_df.sort_values("alt_km").reset_index(drop=True)
@@ -560,8 +581,8 @@ def run_single_waccmx_retrieval(profile_df, profile_number=None, progress_every=
     retv_s1 = diag_df["retrieved_wN_s1"].to_numpy(dtype=float)
     retu_s2 = diag_df["retrieved_wE_s2"].to_numpy(dtype=float)
     retv_s2 = diag_df["retrieved_wN_s2"].to_numpy(dtype=float)
-    retzons = 0.5 * (retu_s1 + retu_s2)
-    retmers = 0.5 * (retv_s1 + retv_s2)
+    retzons = diag_df["retrieved_wE"].to_numpy(dtype=float)
+    retmers = diag_df["retrieved_wN"].to_numpy(dtype=float)
 
     modelalt = np.asarray(spheres[0].result.h_km, dtype=float)
     modelzon = np.asarray(spheres[0].result.Uwind, dtype=float)
@@ -640,6 +661,11 @@ def run_profile_number(args, profile_number):
             profile_number=profile_number,
             progress_every=args.progress_every,
             wu_bounds=args.wu_bounds,
+            position_uncertainty_m=args.position_uncertainty_m,
+            navigation_seed=args.navigation_seed,
+            nav_savgol_window=args.nav_savgol_window,
+            n_spheres=args.n_spheres,
+            relative_position_uncertainty_m=args.relative_position_uncertainty_m,
         )
         result_df["profile_index"] = int(profile_number)
         result_df.to_parquet(result_path, index=False)
@@ -847,6 +873,11 @@ def build_parser():
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--progress-every", type=int, default=100)
     parser.add_argument("--wu-bounds", nargs=2, type=float, default=(-5.0, 5.0), metavar=("MIN", "MAX"))
+    parser.add_argument("--position-uncertainty-m", type=float, default=0.2)
+    parser.add_argument("--relative-position-uncertainty-m", type=float, default=0.02)
+    parser.add_argument("--n-spheres", type=int, default=4)
+    parser.add_argument("--navigation-seed", type=int, default=20260904)
+    parser.add_argument("--nav-savgol-window", type=int, default=11)
     return parser
 
 

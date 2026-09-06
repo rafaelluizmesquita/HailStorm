@@ -218,6 +218,25 @@ def _get_backend_hwm_winds(T, h_km, gdlat, glon, scalingU=2.05, scalingV=1.25, s
     return float(Uwind), float(Vwind), float(Wwind)
 
 
+def _profile_local_offsets_km_s(T, gdlat, glon, reference_lat_deg=None,
+                                reference_lon_deg=None, reference_time=None):
+    """Return east/north offsets [km] and time offset [s] for profile gradients."""
+    if reference_lat_deg is None or reference_lon_deg is None:
+        east_km = north_km = 0.0
+    else:
+        north_km = (float(gdlat) - float(reference_lat_deg)) * 111.32
+        east_km = (
+            (float(glon) - float(reference_lon_deg))
+            * 111.32
+            * np.cos(np.deg2rad(float(reference_lat_deg)))
+        )
+    if reference_time is None:
+        dt_s = 0.0
+    else:
+        dt_s = float((T - reference_time).total_seconds())
+    return east_km, north_km, dt_s
+
+
 def get_neutral_wind(
     T,
     h_km,
@@ -231,6 +250,15 @@ def get_neutral_wind(
     ap=10.0,
     profile_blend_km=25.0,
     profile_interp_method="linear",
+    reference_lat_deg=None,
+    reference_lon_deg=None,
+    reference_time=None,
+    u_gradient_east_m_s_per_km=0.0,
+    u_gradient_north_m_s_per_km=0.0,
+    v_gradient_east_m_s_per_km=0.0,
+    v_gradient_north_m_s_per_km=0.0,
+    u_tendency_m_s2=0.0,
+    v_tendency_m_s2=0.0,
 ):
     """
     Return neutral wind vector in spherical coords (r, theta, phi).
@@ -262,6 +290,19 @@ def get_neutral_wind(
                 h_km, HProf, WProf, W_model,
                 blend_km=profile_blend_km,
                 interp_method=profile_interp_method,
+            )
+            east_km, north_km, dt_s = _profile_local_offsets_km_s(
+                T, gdlat, glon, reference_lat_deg, reference_lon_deg, reference_time
+            )
+            Uwind += (
+                float(u_gradient_east_m_s_per_km) * east_km
+                + float(u_gradient_north_m_s_per_km) * north_km
+                + float(u_tendency_m_s2) * dt_s
+            )
+            Vwind += (
+                float(v_gradient_east_m_s_per_km) * east_km
+                + float(v_gradient_north_m_s_per_km) * north_km
+                + float(v_tendency_m_s2) * dt_s
             )
 
             _, _, v_theta, v_r = geod2geoc(gdlat, h_km, Vwind, -Wwind)
@@ -393,6 +434,12 @@ def get_atmos_model_with_profile(
     profile_interp_method="linear",
     profile_rho_col_candidates=("RHO", "rho", "modelrho", "DENS", "dens"),
     profile_temp_col_candidates=("T", "TEMP", "Tn", "T_atmos", "temp"),
+    reference_lat_deg=None,
+    reference_lon_deg=None,
+    reference_time=None,
+    log_density_gradient_east_per_km=0.0,
+    log_density_gradient_north_per_km=0.0,
+    log_density_tendency_per_s=0.0,
 ):
     """
     Optional blended density/temperature model:
@@ -435,4 +482,13 @@ def get_atmos_model_with_profile(
     else:
         T_out = T_model
 
+    east_km, north_km, dt_s = _profile_local_offsets_km_s(
+        T, gdlat, glon, reference_lat_deg, reference_lon_deg, reference_time
+    )
+    log_factor = (
+        float(log_density_gradient_east_per_km) * east_km
+        + float(log_density_gradient_north_per_km) * north_km
+        + float(log_density_tendency_per_s) * dt_s
+    )
+    rho_out = float(rho_out) * float(np.exp(log_factor))
     return float(rho_out), float(T_out)
